@@ -1,0 +1,33 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Emscripten
+        run: |
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install 3.1.74
+          ~/emsdk/emsdk activate 3.1.74
+      - name: Build engine
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          git clone -q https://github.com/a11y-74/projectdiva_clone engine
+          git -C engine checkout -q d3facb08f8e5b42651368b6a23c28e373a33534a
+          cp -r web engine/web
+          bash engine/web/build.sh
+          ls -la engine/web/dist
+      - name: Build video decoder
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          bash web/build_m2vdec.sh
+          ls -la web/m2vdec.wasm

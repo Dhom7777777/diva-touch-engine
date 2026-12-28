@@ -14,6 +14,7 @@ Needs Git, CMake and Emscripten 3.1.74. Use a PC, not your phone.
     git -C engine checkout d3facb08f8e5b42651368b6a23c28e373a33534a
     cp -r web engine/web
     bash engine/web/build.sh
+    bash web/build_m2vdec.sh
 
 `fp2glsl.py` and `gen_fmains.py` don't work right now because I lost `rsxdis.py`. Doesn't matter for building.
 
