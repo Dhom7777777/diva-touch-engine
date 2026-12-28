@@ -13,6 +13,8 @@ You need Git, CMake and Emscripten 3.1.74.
     cp -r web engine/web
     bash engine/web/build.sh
 
+`fp2glsl.py` and `gen_fmains.py` made the shaders in `FMainsGen.h`. They need `rsxdis.py`, which I lost, so they will not run right now. You do not need them to build.
+
 ## Credits
 
 quwerix for the engine, korenkonder for [DivaGL](https://github.com/korenkonder/AFTMods), samyuu for [Comfy](https://github.com/samyuu/Comfy). Full list in [CREDITS.md](CREDITS.md).
