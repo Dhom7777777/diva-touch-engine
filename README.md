@@ -1,22 +1,26 @@
 # diva-touch-engine
 
-The 3D PV engine from [Diva Touch](https://github.com/Dhom7777777/diva-touch). It's [projectdiva_clone](https://github.com/a11y-74/projectdiva_clone) by quwerix, plus Project DIVA F support and a web build.
+3D PV engine for [Diva Touch](https://github.com/Dhom7777777/diva-touch).
 
-Only the changes are in here: F models, faces, lighting, stage effects, and the F shaders ported from PS3.
+It's quwerix's [projectdiva_clone](https://github.com/a11y-74/projectdiva_clone) with Project DIVA F support added, so F models, faces, lighting, stage effects and the PS3 shaders. Also runs in a browser.
 
-## Building
+This repo is just my changes, you need his engine to build it.
 
-You need Git, CMake and Emscripten 3.1.74.
+## Build
+
+Get Git, CMake and Emscripten 3.1.74, then:
 
     git clone https://github.com/a11y-74/projectdiva_clone engine
     git -C engine checkout d3facb08f8e5b42651368b6a23c28e373a33534a
     cp -r web engine/web
     bash engine/web/build.sh
 
-`fp2glsl.py` and `gen_fmains.py` made the shaders in `FMainsGen.h`. They need `rsxdis.py`, which I lost, so they will not run right now. You do not need them to build.
+I lost `rsxdis.py`, so the scripts that made `FMainsGen.h` don't run right now. You can still build without it.
 
 ## Credits
 
-quwerix for the engine, korenkonder for [DivaGL](https://github.com/korenkonder/AFTMods), samyuu for [Comfy](https://github.com/samyuu/Comfy). Full list in [CREDITS.md](CREDITS.md).
+- quwerix for the engine
+- korenkonder for [DivaGL](https://github.com/korenkonder/AFTMods)
+- samyuu for [Comfy](https://github.com/samyuu/Comfy)
 
-GPL-3.0.
+Rest is in [CREDITS.md](CREDITS.md). GPL-3.0.
