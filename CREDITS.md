@@ -4,7 +4,7 @@ Portable DIVA is a fan-made app built on the work of several open-source project
 
 ## Portable DIVA
 
-- The Android app: chart, mod, UI and SFX importing, and reading Project DIVA F dumps
+- The Android app: chart, mod, UI and SFX importing, and reading Project DIVA F Files
 - Project DIVA F support in the 3D engine, including F's own PS3 shaders translated to GLSL ES for Android and web
 
 ## 3D PV engine
@@ -36,10 +36,5 @@ Engine source code: https://github.com/Dhom7777777/diva-touch-engine
 
 - [Inter](https://rsms.me/inter/) by The Inter Project Authors. SIL Open Font License 1.1.
 - FOT-Rodin Pro by Fontworks
-
-## Game content
-
-Hatsune Miku: Project DIVA, its artwork, menus, sounds, music videos, original shaders and characters belong to
-SEGA, Crypton Future Media and their respective owners. Songs belong to their creators.
 
 This is an unofficial fan project. It is not affiliated with or endorsed by SEGA or Crypton Future Media.
