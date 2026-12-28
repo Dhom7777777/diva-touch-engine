@@ -1,0 +1,1112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DIVA 3D PV player (web build)</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#dfe3ea;font:13px/1.4 system-ui,sans-serif;overflow:hidden}
+  #canvas{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(100vw,177.78vh);aspect-ratio:16/9;display:block;background:#000}
+  #panel{position:fixed;top:8px;left:8px;width:310px;max-height:calc(100% - 16px);overflow:auto;background:rgba(14,17,24,.9);border:1px solid #2a3140;border-radius:8px;padding:10px;box-sizing:border-box;z-index:2}
+  #panel.min{width:auto} #panel.min .body{display:none}
+  .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  button,select,input[type=number]{background:#1d2433;color:#dfe3ea;border:1px solid #39435a;border-radius:5px;padding:5px 8px;font:inherit}
+  button{cursor:pointer} button:disabled{opacity:.45;cursor:default}
+  #seek{width:100%}
+  #log{white-space:pre-wrap;font:11px/1.35 ui-monospace,monospace;color:#9fb0c8;max-height:170px;overflow:auto;border-top:1px solid #2a3140;padding-top:6px;margin-top:6px}
+  .muted{color:#7f8aa0;font-size:11px}
+  #hud{position:fixed;right:8px;top:8px;font:11px ui-monospace,monospace;color:#9fb0c8;background:rgba(0,0,0,.45);padding:3px 6px;border-radius:4px;z-index:2}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<canvas id="titleCanvas" style="position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(100vw,177.78vh);aspect-ratio:16/9;display:block;pointer-events:none;z-index:1"></canvas>
+<div id="hud"></div>
+<div id="panel">
+  <div class="row"><b style="flex:1">DIVA 3D PV player</b><button id="minBtn">–</button></div>
+  <div class="body">
+    <div class="muted">Pick the dump folder (any level at or above <b>rom</b>) or its zip. Everything stays in this browser.</div>
+    <div class="row"><span>Folder</span><input type="file" id="dirPick" webkitdirectory directory multiple></div>
+    <div class="row"><span>Zip / 7z / tar.gz</span><input type="file" id="zipPick" accept=".zip,.7z,.tar,.gz,.tgz,application/zip,application/x-7z-compressed,application/gzip,application/x-gzip,application/x-tar" multiple></div>
+    <div class="row"><span>F model</span><input type="file" id="fmodelPick" accept=".zip,.7z,.tar,.gz,.tgz,application/zip,application/x-7z-compressed,application/gzip,application/x-gzip,application/x-tar"><label><input type="checkbox" id="fMikuChk" checked> F Miku for every PV</label></div>
+    <div class="row"><span class="muted">Add-ons (mdata_/MEGA): pick the base zip, then pick the add-on zip — or both at once. Files stack on top.</span><button id="clearBtn" disabled>Clear</button></div>
+    <div class="row"><span>Costume P1</span><select id="cos0"><option value="">PV default</option></select></div>
+    <div class="row"><span>Costume P2</span><select id="cos1"><option value="">PV default</option></select></div>
+    <div class="row"><span>PV</span><select id="pvSel"></select><span>Chart</span><select id="chartSel"></select></div>
+    <div class="row"><span>Quality</span><select id="qualSel"><option value="0">Low</option><option value="1" selected>Medium</option><option value="2">High</option></select>
+      <span>Tex</span><select id="texSel"><option value="0">512</option><option value="1">1024</option><option value="2" selected>2048</option><option value="3">4096</option></select></div>
+    <div class="row"><span>Resolution</span><select id="resSel"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="2">Sharp</option></select>
+      <span>Render</span><select id="rhSel"><option value="-1" selected>Auto</option><option value="540">540p</option><option value="720">720p</option><option value="900">900p</option></select></div>
+    <div class="muted">Phones: Low · 1024 · 0.75× · 540p is the fast setup. Quality and Render apply live; Tex applies on next Load.</div>
+    <div class="row"><label><input type="checkbox" id="glTrace"> GL error trace</label><label><input type="checkbox" id="engLog"> Engine log</label><label><input type="checkbox" id="safeTex"> Safe textures (no ETC2)</label><label><input type="checkbox" id="fpsCap" checked> 60 fps cap</label><label><input type="checkbox" id="autoRes" checked> Auto resolution</label><label><input type="checkbox" id="fMode" checked> F mode (F songs)</label><span>Chance Time</span><select id="ctSel"><option value="2" selected>Success</option><option value="1">Failure</option></select></div>
+    <div class="row"><span class="muted">Debug (set before first Load):</span><label><input type="checkbox" id="noFog"> No fog</label><label><input type="checkbox" id="noRing"> No fog ring</label><label><input type="checkbox" id="noBloom"> No bloom</label></div>
+    <div class="row"><button id="loadBtn" disabled>Load PV</button><button id="playBtn" disabled>Play</button><button id="restartBtn" disabled>⟲</button><button id="saveFilesBtn" disabled>Save PV files</button><button id="reportBtn" disabled>Copy report</button></div>
+    <div class="row"><input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled></div>
+    <div class="row"><span>A/V offset (ms)</span><input type="number" id="offset" value="0" step="10" style="width:80px"><span class="muted" id="timeLbl">0:00 / 0:00</span></div>
+    <div id="log"></div>
+  </div>
+</div>
+<script>
+"use strict";
+  function inflateRawSync(src, outLen) {
+    let out = new Uint8Array(outLen > 0 ? outLen : Math.max(1024, src.length * 4)), op = 0;
+    let ip = 0, bitBuf = 0, bitCnt = 0;
+    const need = n => { if (op + n > out.length) { const o = new Uint8Array(Math.max(out.length * 2, op + n)); o.set(out.subarray(0, op)); out = o; } };
+    const bits = n => { while (bitCnt < n) { bitBuf |= (ip < src.length ? src[ip] : 0) << bitCnt; ip++; bitCnt += 8; } const v = bitBuf & ((1 << n) - 1); bitBuf >>>= n; bitCnt -= n; return v; };
+    function table(lens) {
+      const count = new Uint16Array(16), offs = new Uint16Array(16), sym = new Uint16Array(lens.length);
+      for (const l of lens) count[l]++;
+      count[0] = 0;
+      for (let i = 1; i < 16; i++) offs[i] = offs[i - 1] + count[i - 1];
+      for (let i = 0; i < lens.length; i++) if (lens[i]) sym[offs[lens[i]]++] = i;
+      return { count, sym };
+    }
+    function decode(t) {
+      let code = 0, first = 0, index = 0;
+      for (let len = 1; len < 16; len++) {
+        code |= bits(1); const c = t.count[len];
+        if (code - first < c) return t.sym[index + code - first];
+        index += c; first += c; first <<= 1; code <<= 1;
+      }
+      throw new Error("bad deflate data");
+    }
+    const LB = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+    const LE = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+    const DB = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+    const DE = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+    let fixedL = null, fixedD = null;
+    for (;;) {
+      const final = bits(1), type = bits(2);
+      if (type === 0) {
+        bitBuf = 0; bitCnt = 0;
+        const len = src[ip] | (src[ip + 1] << 8); ip += 4;
+        need(len); out.set(src.subarray(ip, ip + len), op); ip += len; op += len;
+      } else if (type === 1 || type === 2) {
+        let lt, dt;
+        if (type === 1) {
+          if (!fixedL) { const l = new Uint8Array(288); l.fill(8, 0, 144); l.fill(9, 144, 256); l.fill(7, 256, 280); l.fill(8, 280, 288); fixedL = table(l); fixedD = table(new Uint8Array(30).fill(5)); }
+          lt = fixedL; dt = fixedD;
+        } else {
+          const hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+          const ord = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15], cl = new Uint8Array(19);
+          for (let i = 0; i < hclen; i++) cl[ord[i]] = bits(3);
+          const ct = table(cl), lens = new Uint8Array(hlit + hdist);
+          for (let i = 0; i < hlit + hdist;) {
+            const s = decode(ct);
+            if (s < 16) lens[i++] = s;
+            else if (s === 16) { const p = lens[i - 1], r = 3 + bits(2); for (let k = 0; k < r; k++) lens[i++] = p; }
+            else if (s === 17) i += 3 + bits(3);
+            else i += 11 + bits(7);
+          }
+          lt = table(lens.subarray(0, hlit)); dt = table(lens.subarray(hlit));
+        }
+        for (;;) {
+          const s = decode(lt);
+          if (s < 256) { need(1); out[op++] = s; }
+          else if (s === 256) break;
+          else {
+            const li = s - 257, len = LB[li] + bits(LE[li]);
+            const di = decode(dt), dist = DB[di] + bits(DE[di]);
+            need(len);
+            for (let k = 0; k < len; k++) { out[op] = out[op - dist]; op++; }
+          }
+        }
+      } else throw new Error("bad deflate block type");
+      if (final) break;
+    }
+    return op === out.length ? out : out.subarray(0, op);
+  }
+  function readFileSync(file, offset, length) {
+    const url = URL.createObjectURL(file.slice(offset, offset + length));
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", url, false);
+      xhr.overrideMimeType("text/plain; charset=x-user-defined");
+      xhr.send();
+      const s = xhr.responseText, n = s.length, out = new Uint8Array(n);
+      for (let i = 0; i < n; i++) out[i] = s.charCodeAt(i) & 0xff;
+      return out;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function inflateRaw(body) {
+    const ds = new DecompressionStream("deflate-raw");
+    const w = ds.writable.getWriter(); w.write(body).catch(() => {}); w.close().catch(() => {});
+    const chunks = []; let total = 0; const rd = ds.readable.getReader();
+    try {
+      for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); total += value.length; }
+    } catch (e) { if (!total) throw e; }
+    const out = new Uint8Array(total); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+  }
+
+  async function openZip(size, read, readSync) {
+    const tailLen = Math.min(size, 65557);
+    const tail = await read(size - tailLen, tailLen);
+    const tdv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+    let eocd = -1;
+    for (let i = tail.length - 22; i >= 0; i--) if (tdv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error("not a zip (no end-of-central-directory record)");
+    let count = tdv.getUint16(eocd + 10, true), cdSize = tdv.getUint32(eocd + 12, true), cdOff = tdv.getUint32(eocd + 16, true);
+    if (cdOff === 0xffffffff || count === 0xffff) {
+      const loc = eocd - 20;
+      if (loc < 0 || tdv.getUint32(loc, true) !== 0x07064b50) throw new Error("zip64 locator missing");
+      const z64 = Number(tdv.getBigUint64(loc + 8, true));
+      const rec = await read(z64, 56); const rdv = new DataView(rec.buffer, rec.byteOffset, 56);
+      count = Number(rdv.getBigUint64(32, true)); cdSize = Number(rdv.getBigUint64(40, true)); cdOff = Number(rdv.getBigUint64(48, true));
+    }
+    const cd = await read(cdOff, cdSize); const dv = new DataView(cd.buffer, cd.byteOffset, cd.byteLength);
+    const entries = []; let p = 0;
+    for (let n = 0; n < count && p + 46 <= cd.length; n++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error("bad central directory entry");
+      const method = dv.getUint16(p + 10, true);
+      let csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
+      const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      let lho = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(cd.subarray(p + 46, p + 46 + nlen)).replace(/\\/g, "/");
+      for (let x = p + 46 + nlen; x + 4 <= p + 46 + nlen + xlen;) {
+        const id = dv.getUint16(x, true), sz = dv.getUint16(x + 2, true); let q = x + 4;
+        if (id === 1) {
+          if (usize === 0xffffffff) { usize = Number(dv.getBigUint64(q, true)); q += 8; }
+          if (csize === 0xffffffff) { csize = Number(dv.getBigUint64(q, true)); q += 8; }
+          if (lho === 0xffffffff) { lho = Number(dv.getBigUint64(q, true)); }
+        }
+        x += 4 + sz;
+      }
+      p += 46 + nlen + xlen + clen;
+      if (name.endsWith("/")) continue;
+      entries.push({
+        name, size: usize,
+        async bytes() {
+          const lh = await read(lho, 30); const ldv = new DataView(lh.buffer, lh.byteOffset, 30);
+          if (ldv.getUint32(0, true) !== 0x04034b50) throw new Error("bad local header: " + name);
+          const start = lho + 30 + ldv.getUint16(26, true) + ldv.getUint16(28, true);
+          const raw = await read(start, csize);
+          if (method === 0) return raw;
+          if (method === 8) return inflateRaw(raw);
+          throw new Error(`unsupported zip method ${method}: ${name}`);
+        },
+        bytesSync: readSync ? () => {
+          const lh = readSync(lho, 30); const ldv = new DataView(lh.buffer, lh.byteOffset, 30);
+          if (ldv.getUint32(0, true) !== 0x04034b50) throw new Error("bad local header: " + name);
+          const start = lho + 30 + ldv.getUint16(26, true) + ldv.getUint16(28, true);
+          const raw = readSync(start, csize);
+          if (method === 0) return raw.slice();
+          if (method === 8) return inflateRawSync(raw, usize);
+          throw new Error(`unsupported zip method ${method}: ${name}`);
+        } : null
+      });
+    }
+    return entries;
+  }
+
+  function indexRom(items) {
+    const norm = s => s.replace(/\\/g, "/").replace(/^\/+/, "");
+    const paths = items.map(it => norm(it.path));
+    const lower = paths.map(p => p.toLowerCase());
+    const dbs = paths.filter(p => /(^|\/)(mdata_|mod_)?pv_db\.txt$/i.test(p));
+    let root = null;
+    if (dbs.length) {
+      dbs.sort((a, b) => a.split("/").length - b.split("/").length);
+      const dir = d => d.slice(0, d.lastIndexOf("/") + 1).toLowerCase();
+      const pick = dbs.find(d => lower.some(p => p.startsWith(dir(d) + "objset/") || p.startsWith(dir(d) + "rob/"))) || dbs[0];
+      root = dir(pick);
+    } else {
+      const mark = /^(.*?\/)?(?:(?:objset|rob|2d|script|auth_3d|light_param|sound|ibl|stage_param)\/|bone_data\.bin$)/;
+      for (const p of lower) { const m = mark.exec(p); if (m) { const r = m[1] || ""; if (root === null || r.length < root.length) root = r; } }
+    }
+    const map = new Map();
+    if (root !== null) for (let k = 0; k < items.length; k++) if (lower[k].startsWith(root)) map.set(lower[k].slice(root.length), items[k]);
+    return { root, map, dbs };
+  }
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const logEl = $("log");
+  const log = (...a) => { const s = a.join(" "); logEl.textContent += s + "\n"; logEl.scrollTop = 1e9; console.log(s); };
+  const canvas = $("canvas");
+  addEventListener("error", e => log("ERROR " + (e.message || e.error)));
+  addEventListener("unhandledrejection", e => log("ERROR " + (e.reason && e.reason.message || e.reason)));
+  let M = null;
+  let rom = null;
+  let loaded = false, audio = null, audioUrl = null, raf = 0;
+  let checkLines = [], checkPv = "";
+  let lastFrameAt = 0;
+  const SKIP = /\.(wmv)$/i;
+
+  function sizeCanvas() {
+    const sel = +$("resSel").value;
+    const dpr = sel === 2 ? Math.min(2, window.devicePixelRatio || 1) : sel;
+    const w = Math.max(1, canvas.clientWidth * dpr | 0), h = Math.max(1, canvas.clientHeight * dpr | 0);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; if (M && loaded) M._dt_resize(w, h); }
+    return [w, h];
+  }
+
+  let glErrCount = 0, traceOn = false;
+  function installGlTrace() {
+    const P = WebGL2RenderingContext.prototype, names = { 0x500: "INVALID_ENUM", 0x501: "INVALID_VALUE", 0x502: "INVALID_OPERATION", 0x505: "OUT_OF_MEMORY", 0x506: "INVALID_FRAMEBUFFER_OPERATION" };
+    const getError = P.getError, seen = new Map();
+    for (const key of Object.getOwnPropertyNames(P)) {
+      const d = Object.getOwnPropertyDescriptor(P, key);
+      if (!d || typeof d.value !== "function" || key === "getError" || key === "constructor") continue;
+      const orig = d.value;
+      P[key] = function (...args) {
+        const r = orig.apply(this, args);
+        const e = getError.call(this);
+        if (e) {
+          glErrCount++;
+          const id = key + ":" + e; const n = (seen.get(id) || 0) + 1; seen.set(id, n);
+          if (n === 1 && seen.size <= 40) {
+            const a = args.map(x => typeof x === "number" ? (x > 255 ? "0x" + x.toString(16) : x) : x == null ? String(x) : (x.constructor && x.constructor.name) || typeof x).join(", ");
+            log(`GL ${names[e] || "0x" + e.toString(16)} in ${key}(${a.slice(0, 120)})`);
+          }
+        }
+        return r;
+      };
+    }
+    traceOn = true;
+    log("GL error trace on — this makes playback much slower; reopen the page without it for normal speed");
+  }
+
+  async function boot() {
+    if (M) return M;
+    if ($("glTrace").checked) installGlTrace();
+    if ($("safeTex").checked) {
+      for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
+        if (!C) continue;
+        const gse = C.prototype.getSupportedExtensions, ge = C.prototype.getExtension;
+        C.prototype.getSupportedExtensions = function () { return (gse.call(this) || []).filter(e => !/compressed_texture_etc/i.test(e)); };
+        C.prototype.getExtension = function (n) { return /compressed_texture_etc/i.test(n) ? null : ge.call(this, n); };
+      }
+      log("safe textures: ETC2 off, textures upload uncompressed (uses more memory; keep Tex 1024)");
+    }
+    const verbose = $("engLog").checked;
+    if (typeof createDivaPv !== "function") throw new Error("divapv.js is not loaded — build the wasm and keep divapv.js/.wasm next to this page");
+    const seenEng = new Map();
+    const engLog = t => { const n = (seenEng.get(t) || 0) + 1; seenEng.set(t, n); if (n === 1) log("engine: " + t); else if (n === 10 || n === 100 || n === 1000) log(`engine: (repeated ${n}×) ${t.slice(0, 80)}`); };
+    M = await createDivaPv({ canvas, print: t => { console.log(t); if (t.startsWith("[CHECK] ")) checkLines.push(t.slice(8)); if (verbose) engLog(t); }, printErr: t => { console.warn(t); if (verbose || /error|abort|fail/i.test(t)) engLog(t); },
+      onAbort: what => log("ENGINE CRASHED: " + what + " — likely out of memory; try Quality Low and Tex 1024") });
+    const [w, h] = sizeCanvas();
+    const dbg = [["noFog", "PV_DISABLE_FOG"], ["noRing", "PV_DISABLE_RING"], ["noBloom", "PV_DISABLE_BLOOM"]].filter(([id]) => $(id).checked);
+    if (dbg.length && M._dt_setenv) { for (const [, k] of dbg) M.ccall("dt_setenv", null, ["string", "string"], [k, "1"]); log("debug: " + dbg.map(([, k]) => k).join(", ")); }
+    try { const v = localStorage.getItem("dt_fMode"); if (v !== null) $("fMode").checked = v === "1"; } catch (_) {}
+    if (M._dt_setenv) M.ccall("dt_setenv", null, ["string", "string"], ["PV_FMODE_OFF", $("fMode").checked ? "0" : "1"]);
+    if (window.__divaEnv && M._dt_setenv) for (const k in window.__divaEnv) M.ccall("dt_setenv", null, ["string", "string"], [k, String(window.__divaEnv[k])]);
+    if (!M._dt_init(w, h)) throw new Error("dt_init: " + M.UTF8ToString(M._dt_error()));
+    log("engine ready (WebGL2)");
+    return M;
+  }
+
+  function lazyFile(FS, dst, size, load) {
+    FS.writeFile(dst, new Uint8Array(0));
+    const node = FS.lookupPath(dst).node;
+    let data = null, used = -1;
+    const get = () => {
+      if (!data) {
+        try { data = load(); } catch (e) { log("ERROR reading " + dst.slice(5) + ": " + e.message); data = new Uint8Array(0); }
+        lazyBytes += data.length; lazyFiles++;
+        readLog.set(dst.slice(5), data);
+      }
+      return data;
+    };
+    Object.defineProperty(node, "contents", { configurable: true, get, set(v) { data = v; } });
+    Object.defineProperty(node, "usedBytes", { configurable: true, get() { return used >= 0 ? used : data ? data.length : size; }, set(v) { used = v; } });
+  }
+  let lazyBytes = 0, lazyFiles = 0;
+  const readLog = new Map();
+  const crcTable = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = d => { let c = 0xFFFFFFFF; for (let i = 0; i < d.length; i++) c = crcTable[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function makeZip(files) {
+    const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+    for (const [name, data] of files) {
+      const nb = enc.encode(name), crc = crc32(data);
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(8, 0, true);
+      lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, nb.length, true);
+      parts.push(new Uint8Array(lh.buffer), nb, data);
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true);
+      ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, nb.length, true); ch.setUint32(42, off, true);
+      central.push(new Uint8Array(ch.buffer), nb);
+      off += 30 + nb.length + data.length;
+    }
+    const cdSize = central.reduce((a, b) => a + b.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+  }
+  function mkdirs(FS, path) {
+    const parts = path.split("/").filter(Boolean); let cur = "";
+    for (let i = 0; i < parts.length - 1; i++) { cur += "/" + parts[i]; try { FS.mkdir(cur); } catch (e) {  } }
+  }
+
+  async function writeRom(FS) {
+    if (M.__wipeRom) { const rm = d => { for (const n of FS.readdir(d)) { if (n === "." || n === "..") continue; const q = d + "/" + n; if (FS.isDir(FS.stat(q).mode)) { rm(q); FS.rmdir(q); } else FS.unlink(q); } }; try { rm("/rom"); } catch (e) {} M.__wipeRom = false; }
+    try { FS.mkdir("/rom"); } catch (e) {}
+    try { FS.mkdir("/cache"); } catch (e) {}
+    let n = 0, lazy = 0, bytes = 0, skipped = 0; const t0 = performance.now();
+    const dirs = new Set();
+    for (const [rel, item] of rom) {
+      if (SKIP.test(rel)) { skipped++; continue; }
+      const real = item.path.replace(/\\/g, "/");
+      const relReal = real.slice(real.length - rel.length);
+      const dst = "/rom/" + relReal;
+      const dir = dst.slice(0, dst.lastIndexOf("/"));
+      if (!dirs.has(dir)) { mkdirs(FS, dst); dirs.add(dir); }
+      if (item.bytesSync && item.size >= 0) { lazyFile(FS, dst, item.size, item.bytesSync); lazy++; }
+      else { const data = await item.bytes(); FS.writeFile(dst, data); bytes += data.length; }
+      n++;
+    }
+    log(`virtual FS: ${n} files ready in ${((performance.now() - t0) / 1000).toFixed(1)} s — ${lazy} read on demand` + (bytes ? `, ${(bytes / 1048576).toFixed(0)} MB copied` : "") + (skipped ? ` (skipped ${skipped} video files)` : ""));
+  }
+
+  function listPvs() {
+    const pvs = new Map();
+    for (const rel of rom.keys()) { const m = /^script\/(?:pv\d+\/)?pv_(\d+)_([a-z_]+)\.dsc$/.exec(rel); if (m) { if (!pvs.has(m[1])) pvs.set(m[1], []); pvs.get(m[1]).push(rel); } }
+    return pvs;
+  }
+
+  const MERGE_DB = /^(mod_|mdata_)?(pv_db|pv_field)\.txt$/i;
+  function mergedDbItem(baseItem, topItem) {
+    return {
+      path: topItem.path,
+      async bytes() {
+        const dec = new TextDecoder("utf-8");
+        const base = dec.decode(await baseItem.bytes()).split(/\r?\n/);
+        const top = dec.decode(await topItem.bytes()).split(/\r?\n/);
+        const keyOf = l => { const i = l.indexOf("="); return i > 0 && l[0] !== "#" ? l.slice(0, i) : null; };
+        const topMap = new Map(); for (const l of top) { const k = keyOf(l); if (k) topMap.set(k, l); }
+        const out = [];
+        for (const l of base) { const k = keyOf(l); if (k && topMap.has(k)) { out.push(topMap.get(k)); topMap.delete(k); } else if (l.length) out.push(l); }
+        for (const l of topMap.values()) out.push(l);
+        return new TextEncoder().encode(out.join("\n") + "\n");
+      }
+    };
+  }
+  async function readFarc(bytes) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const sig = String.fromCharCode(...bytes.subarray(0, 4)), out = new Map();
+    if (sig !== "FArC" && sig !== "FArc") return out;
+    const hs = dv.getUint32(4, false); let p = 12;
+    while (p < 8 + hs) {
+      let e = p; while (bytes[e]) e++;
+      const name = new TextDecoder().decode(bytes.subarray(p, e)); p = e + 1;
+      if (sig === "FArC") {
+        const off = dv.getUint32(p, false), cs = dv.getUint32(p + 4, false); p += 12;
+        try {
+          const ds = new DecompressionStream("gzip"); const w = ds.writable.getWriter(); w.write(bytes.subarray(off, off + cs)).catch(() => {}); w.close().catch(() => {});
+          out.set(name, new Uint8Array(await new Response(ds.readable).arrayBuffer()));
+        } catch (err) {  }
+      } else { const off = dv.getUint32(p, false), sz = dv.getUint32(p + 4, false); p += 8; out.set(name, bytes.subarray(off, off + sz)); }
+    }
+    return out;
+  }
+  async function refreshCostumes() {
+    const found = [];
+    for (const [k, item] of rom) {
+      const m = /^(mdata_|mod_)?(chritm_prop|chritm_tbl)\.farc$/i.exec(k); if (!m) continue;
+      let files; try { files = await readFarc(await item.bytes()); } catch (e) { continue; }
+      for (const [fn, data] of files) {
+        const tm = /^(?:mdata_)?([a-z]{3})itm_tbl\.txt$/i.exec(fn); if (!tm) continue;
+        const kv = new Map(); for (const line of new TextDecoder().decode(data).split(/\r?\n/)) { const i = line.indexOf("="); if (i > 0) kv.set(line.slice(0, i), line.slice(i + 1)); }
+        const itemByNo = new Map();
+        for (let i = 0; kv.has(`item.${i}.no`); i++) itemByNo.set(kv.get(`item.${i}.no`), { name: kv.get(`item.${i}.name`) || "", type: kv.get(`item.${i}.type`) });
+        for (let c = 0; kv.has(`cos.${c}.id`); c++) {
+          const nos = []; for (let j = 0; kv.has(`cos.${c}.item.${j}`); j++) nos.push(kv.get(`cos.${c}.item.${j}`));
+          const items = nos.map(n => itemByNo.get(n)).filter(Boolean);
+          const main = items.find(it => it.type === "1") || items[0];
+          found.push({ chara: tm[1].toUpperCase(), id: +kv.get(`cos.${c}.id`), name: main ? main.name : "", src: m[1] ? "mod" : "base" });
+        }
+      }
+    }
+    const uniq = new Map(); for (const f of found) uniq.set(f.chara + ":" + f.id, f);
+    const list = [...uniq.values()].sort((a, b) => (a.src === b.src ? 0 : a.src === "mod" ? -1 : 1) || a.chara.localeCompare(b.chara) || a.id - b.id);
+    for (const id of ["cos0", "cos1"]) {
+      const sel = $(id), keep = sel.value; sel.textContent = "";
+      const d = document.createElement("option"); d.value = ""; d.textContent = "PV default"; sel.append(d);
+      for (const f of list) { const o = document.createElement("option"); o.value = f.chara + ":" + f.id; o.textContent = `${f.src === "mod" ? "★ " : ""}${f.chara} ${f.id}${f.name ? " · " + f.name : ""}`; sel.append(o); }
+      sel.value = keep && uniq.has(keep) ? keep : "";
+    }
+    const mods = list.filter(f => f.src === "mod").length;
+    if (list.length) log(`costumes: ${list.length} found` + (mods ? ` (${mods} from mod packs, marked ★)` : ""));
+  }
+  let layers = 0, modLayers = 0;
+  async function useItems(items, source) {
+    const { root, map } = indexRom(items);
+    if (root === null) { log(`${source}: ${items.length} files but no rom folder found (no pv_db.txt, objset/, rob/ or bone_data.bin)`); return; }
+    if (!layers) { const keep = rom ? [...rom].filter(([k]) => k.startsWith("fmodel/")) : []; rom = new Map(keep); }
+    let overrides = 0, merged = 0;
+    const MOD_FILE = /^((?:objset\/|rob\/)?)mod_(stage_data\.bin|obj_db\.bin|tex_db\.bin|mot_db\.farc|chritm_prop\.farc)$/i;
+    if ([...map.keys()].some(k => MOD_FILE.test(k))) {
+      modLayers++;
+      if (modLayers > 1 && modLayers <= 9) {
+        const renamed = new Map();
+        for (const [k, v] of map) {
+          const m = MOD_FILE.exec(k);
+          if (!m) { renamed.set(k, v); continue; }
+          const nk = `${m[1]}mod${modLayers}_${m[2]}`;
+          const vp = v.path.replace(/\\/g, "/"), cut = vp.length - k.length;
+          renamed.set(nk, { ...v, path: vp.slice(0, cut) + nk });
+        }
+        map.clear(); for (const [k, v] of renamed) map.set(k, v);
+        log(`${source}: mod tables kept separate as mod${modLayers}_*`);
+      }
+    }
+    for (const [k, v] of map) {
+      if (rom.has(k) && MERGE_DB.test(k)) { rom.set(k, mergedDbItem(rom.get(k), v)); merged++; continue; }
+      if (rom.has(k)) overrides++;
+      rom.set(k, v);
+    }
+    if (merged) log(`${source}: merged ${merged} database file(s) with the earlier layer (pv_db / pv_field)`);
+    layers++; loaded = false; if (M) M.__romWritten = false;
+    log(`${source}: layer ${layers}, rom root "${root || "(top)"}", ${map.size} files` + (layers > 1 ? `, ${overrides} replace earlier files — ${rom.size} total` : ""));
+    $("clearBtn").disabled = false;
+    const pvs = listPvs();
+    $("pvSel").textContent = "";
+    for (const pv of pvs.keys()) { const o = document.createElement("option"); o.value = pv; o.textContent = "pv_" + pv; $("pvSel").append(o); }
+    fillCharts(pvs);
+    $("loadBtn").disabled = !pvs.size;
+    if (!pvs.size) log("no script/pv_XXX_*.dsc found — the PV timeline needs a DSC");
+    refreshCostumes().catch(e => log("costume list: " + e.message));
+  }
+  function fillCharts(pvs = listPvs()) {
+    const list = pvs.get($("pvSel").value) || [];
+    $("chartSel").textContent = "";
+    const order = ["extreme", "hard", "normal", "easy"];
+    list.sort((a, b) => order.findIndex(x => a.includes("_" + x)) - order.findIndex(x => b.includes("_" + x)));
+    for (const rel of list) { const o = document.createElement("option"); o.value = rel; o.textContent = rel.split("/").pop(); $("chartSel").append(o); }
+  }
+  $("pvSel").onchange = () => fillCharts();
+  $("saveFilesBtn").onclick = async () => {
+    const files = [...readLog].filter(([k]) => !/^sound\//i.test(k) && !/^fmodel\//i.test(k)).map(([k, v]) => ["rom/" + k, v]);
+    if (!files.length) { log("nothing read yet: load a PV first (files are saved after they're read)"); return; }
+    const blob = makeZip(files);
+    const filename = `pv_${$("pvSel").value}_files.zip`;
+    const size = `${files.length} files (${(blob.size / 1048576).toFixed(0)} MB)`;
+    const dl = window.claude && window.claude.use ? await window.claude.use("downloads") : null;
+    if (dl) {
+      try { await dl.save({ filename, data: blob }); log(`saved ${size} as ${filename}`); }
+      catch (e) {
+        const c = e && e.code;
+        log(c === "declined" ? "save cancelled" : c === "host_unavailable" ? "this app can't save files here: open the player in a browser to save" : `couldn't save (${c || e})`);
+      }
+      return;
+    }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = filename; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    log(`saved ${size} as ${filename}. Play a bit first so later stage files are included too.`);
+  };
+  for (const id of ["noFog", "noRing", "noBloom"]) $(id).addEventListener("change", () => { if (M) log("Debug switches apply on the next page load: reload, tick them, then pick your zip again"); });
+  $("safeTex").addEventListener("change", () => { if (M) log("Safe textures changes on the next page load: reload the page, tick it, then pick your zip again"); });
+  const isPhone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  if (isPhone) { $("qualSel").value = "0"; $("texSel").value = "1"; $("resSel").value = "0.75"; $("rhSel").value = "540"; }
+  function applyLive() {
+    if (!M || !loaded) return;
+    M._dt_set_quality(+$("qualSel").value, curRH(), +$("texSel").value);
+    canvas.width = canvas.height = 0;
+    const [w, h] = sizeCanvas(); M._dt_resize(w, h);
+    log(`applied: quality ${$("qualSel").selectedOptions[0].text}, render ${$("rhSel").selectedOptions[0].text}, ${w}×${h} canvas`);
+  }
+  for (const id of ["qualSel", "rhSel", "resSel"]) $(id).addEventListener("change", applyLive);
+
+  $("dirPick").addEventListener("change", e => useItems([...e.target.files].map(f => ({ path: f.webkitRelativePath || f.name, size: f.size, bytes: async () => new Uint8Array(await f.arrayBuffer()), bytesSync: () => readFileSync(f, 0, f.size) })), "folder"));
+  const SEVENZIP_LIB = "// Minimal 7z reader: container + Copy / LZMA / LZMA2 coders, solid blocks, LZMA-encoded headers.\n// readAt(offset, length) -> Uint8Array must be synchronous (FileReaderSync in a worker, fs in node).\n// Folders using other coders (BCJ/BCJ2/ARM filters for .exe/.dll, Deflate, AES) are skipped with a warning.\nfunction SevenZipOpen(readAt, fileSize) {\n  \"use strict\";\n  const SIG = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C];\n\n  // ---------- LZMA decoder (output buffer doubles as the dictionary) ----------\n  function LzmaDecoder(out) {\n    this.out = out; this.pos = 0;\n    this.inBuf = null; this.inPos = 0;\n    this.range = 0; this.code = 0;\n  }\n  LzmaDecoder.prototype.setProps = function (d) {\n    if (d >= 225) throw new Error(\"bad LZMA properties\");\n    this.lc = d % 9; d = (d / 9) | 0; this.lp = d % 5; this.pb = (d / 5) | 0;\n    this.litProbs = new Uint16Array(0x300 << (this.lc + this.lp));\n  };\n  LzmaDecoder.prototype.resetState = function () {\n    const all = [this.isMatch = new Uint16Array(192), this.isRep = new Uint16Array(12), this.isRepG0 = new Uint16Array(12),\n      this.isRepG1 = new Uint16Array(12), this.isRepG2 = new Uint16Array(12), this.isRep0Long = new Uint16Array(192),\n      this.posSlot = new Uint16Array(256), this.posDec = new Uint16Array(115), this.align = new Uint16Array(16),\n      this.lenProbs = new Uint16Array(514), this.repLenProbs = new Uint16Array(514), this.litProbs];\n    for (const a of all) a.fill(1024);\n    this.state = 0; this.rep0 = this.rep1 = this.rep2 = this.rep3 = 0;\n  };\n  LzmaDecoder.prototype.rcInit = function (buf, pos) {\n    this.inBuf = buf; this.inPos = pos;\n    if (buf[this.inPos++] !== 0) throw new Error(\"corrupt LZMA stream\");\n    this.code = 0; this.range = 0xFFFFFFFF;\n    for (let i = 0; i < 4; i++) this.code = ((this.code << 8) | buf[this.inPos++]) >>> 0;\n  };\n  LzmaDecoder.prototype.bit = function (probs, i) {\n    const p = probs[i], bound = (this.range >>> 11) * p >>> 0;\n    let b;\n    if (this.code < bound) { this.range = bound; probs[i] = p + ((2048 - p) >>> 5); b = 0; }\n    else { this.range = (this.range - bound) >>> 0; this.code = (this.code - bound) >>> 0; probs[i] = p - (p >>> 5); b = 1; }\n    if (this.range < 0x1000000) { this.range = (this.range << 8) >>> 0; this.code = ((this.code << 8) | this.inBuf[this.inPos++]) >>> 0; }\n    return b;\n  };\n  LzmaDecoder.prototype.direct = function (n) {\n    let r = 0;\n    while (n--) {\n      this.range >>>= 1;\n      let b = 0;\n      if (this.code >= this.range) { this.code = (this.code - this.range) >>> 0; b = 1; }\n      r = ((r << 1) | b) >>> 0;\n      if (this.range < 0x1000000) { this.range = (this.range << 8) >>> 0; this.code = ((this.code << 8) | this.inBuf[this.inPos++]) >>> 0; }\n    }\n    return r;\n  };\n  LzmaDecoder.prototype.tree = function (probs, base, bits) {\n    let m = 1;\n    for (let i = 0; i < bits; i++) m = (m << 1) | this.bit(probs, base + m);\n    return m - (1 << bits);\n  };\n  LzmaDecoder.prototype.revTree = function (probs, base, bits) {\n    let m = 1, r = 0;\n    for (let i = 0; i < bits; i++) { const b = this.bit(probs, base + m); m = (m << 1) | b; r |= b << i; }\n    return r;\n  };\n  // len probs layout: [0]=choice [1]=choice2 [2..129]=low 16x8 [130..257]=mid 16x8 [258..513]=high 256\n  LzmaDecoder.prototype.len = function (probs, posState) {\n    if (!this.bit(probs, 0)) return this.tree(probs, 2 + posState * 8, 3);\n    if (!this.bit(probs, 1)) return 8 + this.tree(probs, 130 + posState * 8, 3);\n    return 16 + this.tree(probs, 258, 8);\n  };\n  // Decode until out position == end (or end marker). minPos = first byte belonging to this stream.\n  LzmaDecoder.prototype.decode = function (end, minPos) {\n    const out = this.out, pbMask = (1 << this.pb) - 1, lpMask = (1 << this.lp) - 1, lc = this.lc;\n    let pos = this.pos;\n    while (pos < end) {\n      const posState = pos & pbMask, st = this.state;\n      if (!this.bit(this.isMatch, (st << 4) + posState)) {\n        const prev = pos > minPos ? out[pos - 1] : 0;\n        const base = 0x300 * (((pos & lpMask) << lc) + (prev >>> (8 - lc)));\n        let sym = 1;\n        if (st >= 7) {\n          let mb = out[pos - this.rep0 - 1];\n          do {\n            const mbit = (mb >>> 7) & 1; mb <<= 1;\n            const b = this.bit(this.litProbs, base + ((1 + mbit) << 8) + sym);\n            sym = (sym << 1) | b;\n            if (mbit !== b) break;\n          } while (sym < 0x100);\n        }\n        while (sym < 0x100) sym = (sym << 1) | this.bit(this.litProbs, base + sym);\n        out[pos++] = sym & 0xFF;\n        this.state = st < 4 ? 0 : st < 10 ? st - 3 : st - 6;\n        continue;\n      }\n      let len;\n      if (this.bit(this.isRep, st)) {\n        if (pos <= minPos) throw new Error(\"corrupt LZMA data\");\n        if (!this.bit(this.isRepG0, st)) {\n          if (!this.bit(this.isRep0Long, (st << 4) + posState)) {\n            this.state = st < 7 ? 9 : 11;\n            out[pos] = out[pos - this.rep0 - 1]; pos++;\n            continue;\n          }\n        } else {\n          let d;\n          if (!this.bit(this.isRepG1, st)) d = this.rep1;\n          else {\n            if (!this.bit(this.isRepG2, st)) d = this.rep2;\n            else { d = this.rep3; this.rep3 = this.rep2; }\n            this.rep2 = this.rep1;\n          }\n          this.rep1 = this.rep0; this.rep0 = d;\n        }\n        len = this.len(this.repLenProbs, posState);\n        this.state = st < 7 ? 8 : 11;\n      } else {\n        this.rep3 = this.rep2; this.rep2 = this.rep1; this.rep1 = this.rep0;\n        len = this.len(this.lenProbs, posState);\n        this.state = st < 7 ? 7 : 10;\n        const lenState = len < 3 ? len : 3;\n        const slot = this.tree(this.posSlot, lenState << 6, 6);\n        let dist;\n        if (slot < 4) dist = slot;\n        else {\n          const nd = (slot >>> 1) - 1;\n          dist = ((2 | (slot & 1)) << nd) >>> 0;\n          if (slot < 14) dist = (dist + this.revTree(this.posDec, dist - slot, nd)) >>> 0;\n          else dist = (dist + (this.direct(nd - 4) << 4 >>> 0) + this.revTree(this.align, 0, 4)) >>> 0;\n          if (dist === 0xFFFFFFFF) break;  // end marker\n        }\n        this.rep0 = dist;\n      }\n      len += 2;\n      const src0 = pos - this.rep0 - 1;\n      if (src0 < minPos) throw new Error(\"corrupt LZMA data (distance)\");\n      if (pos + len > end) len = end - pos;\n      for (let i = 0; i < len; i++) out[pos + i] = out[src0 + i];\n      pos += len;\n    }\n    this.pos = pos;\n  };\n\n  function decodeLzma(packed, props, out, outStart, outEnd) {\n    const d = new LzmaDecoder(out);\n    d.setProps(props[0]); d.resetState(); d.rcInit(packed, 0);\n    d.pos = outStart; d.decode(outEnd, outStart);\n    if (d.pos !== outEnd) throw new Error(\"LZMA stream ended early\");\n  }\n  function decodeLzma2(packed, out, outStart, outEnd) {\n    const d = new LzmaDecoder(out);\n    let ip = 0, pos = outStart, needProps = true, needDict = true;\n    while (ip < packed.length) {\n      const c = packed[ip++];\n      if (c === 0) break;\n      if (c === 1 || c === 2) {\n        if (c === 1) needDict = false; else if (needDict) throw new Error(\"corrupt LZMA2 stream\");\n        const n = ((packed[ip] << 8) | packed[ip + 1]) + 1; ip += 2;\n        out.set(packed.subarray(ip, ip + n), pos); ip += n; pos += n;\n        continue;\n      }\n      if (c < 0x80) throw new Error(\"corrupt LZMA2 control byte\");\n      const unp = (((c & 0x1F) << 16) | (packed[ip] << 8) | packed[ip + 1]) + 1;\n      const pk = ((packed[ip + 2] << 8) | packed[ip + 3]) + 1; ip += 4;\n      const mode = (c >>> 5) & 3;\n      if (mode >= 2) { d.setProps(packed[ip++]); needProps = false; }\n      else if (needProps) throw new Error(\"corrupt LZMA2 stream (no properties)\");\n      if (mode === 3) needDict = false; else if (needDict) throw new Error(\"corrupt LZMA2 stream (no dictionary reset)\");\n      if (mode >= 1) d.resetState();\n      d.rcInit(packed, ip);\n      d.pos = pos; d.decode(pos + unp, outStart);\n      if (d.pos !== pos + unp) throw new Error(\"LZMA2 chunk ended early\");\n      pos += unp; ip += pk;\n    }\n    if (pos !== outEnd) throw new Error(\"LZMA2 stream size mismatch\");\n  }\n\n  // ---------- 7z container ----------\n  function Reader(buf) { this.b = buf; this.p = 0; }\n  Reader.prototype.byte = function () { if (this.p >= this.b.length) throw new Error(\"7z header truncated\"); return this.b[this.p++]; };\n  Reader.prototype.num = function () {\n    const first = this.byte(); let mask = 0x80, value = 0;\n    for (let i = 0; i < 8; i++) {\n      if ((first & mask) === 0) return value + (first & (mask - 1)) * Math.pow(2, 8 * i);\n      value += this.byte() * Math.pow(2, 8 * i); mask >>>= 1;\n    }\n    return value;\n  };\n  Reader.prototype.u32 = function () { const b = this.b, p = this.p; this.p += 4; return (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0; };\n  Reader.prototype.bits = function (n) {\n    const v = []; let mask = 0, cur = 0;\n    for (let i = 0; i < n; i++) { if (!mask) { cur = this.byte(); mask = 0x80; } v.push(!!(cur & mask)); mask >>>= 1; }\n    return v;\n  };\n  Reader.prototype.defBits = function (n) { const all = this.byte(); return all ? new Array(n).fill(true) : this.bits(n); };\n  Reader.prototype.skipDigests = function (n) { const d = this.defBits(n); for (const x of d) if (x) this.p += 4; };\n\n  function readStreamsInfo(r) {\n    const si = { packPos: 0, packSizes: [], folders: [], subCounts: null, subSizes: null };\n    for (;;) {\n      const id = r.byte();\n      if (id === 0) break;\n      if (id === 6) {  // PackInfo\n        si.packPos = r.num(); const n = r.num();\n        for (;;) { const t = r.byte(); if (t === 0) break; if (t === 9) for (let i = 0; i < n; i++) si.packSizes.push(r.num()); else if (t === 10) r.skipDigests(n); else throw new Error(\"7z: bad PackInfo\"); }\n      } else if (id === 7) {  // UnpackInfo\n        if (r.byte() !== 11) throw new Error(\"7z: bad UnpackInfo\");\n        const nf = r.num(); if (r.byte() !== 0) throw new Error(\"7z: external folders not supported\");\n        for (let f = 0; f < nf; f++) {\n          const nc = r.num(), coders = []; let totalIn = 0, totalOut = 0;\n          for (let c = 0; c < nc; c++) {\n            const flag = r.byte(), idSize = flag & 0x0F;\n            let method = \"\"; for (let k = 0; k < idSize; k++) method += r.byte().toString(16).padStart(2, \"0\");\n            let nIn = 1, nOut = 1; if (flag & 0x10) { nIn = r.num(); nOut = r.num(); }\n            let props = new Uint8Array(0); if (flag & 0x20) { const ps = r.num(); props = r.b.slice(r.p, r.p + ps); r.p += ps; }\n            coders.push({ method, nIn, nOut, props, inBase: totalIn, outBase: totalOut }); totalIn += nIn; totalOut += nOut;\n          }\n          const binds = []; for (let k = 0; k < totalOut - 1; k++) binds.push({ inIdx: r.num(), outIdx: r.num() });\n          const nPacked = totalIn - binds.length, packedIn = [];\n          if (nPacked === 1) { for (let k = 0; k < totalIn; k++) if (!binds.some(b => b.inIdx === k)) { packedIn.push(k); break; } }\n          else for (let k = 0; k < nPacked; k++) packedIn.push(r.num());\n          si.folders.push({ coders, binds, packedIn, totalOut, unpackSizes: [] });\n        }\n        for (;;) {\n          const t = r.byte(); if (t === 0) break;\n          if (t === 12) { for (const f of si.folders) for (let k = 0; k < f.totalOut; k++) f.unpackSizes.push(r.num()); }\n          else if (t === 10) { const d = r.defBits(si.folders.length); si.folders.forEach((f, i) => { f.crcDefined = d[i]; if (d[i]) r.p += 4; }); }\n          else throw new Error(\"7z: bad UnpackInfo property\");\n        }\n        for (const f of si.folders) {  // main output = the out stream no bind consumes\n          let main = 0; for (let k = 0; k < f.totalOut; k++) if (!f.binds.some(b => b.outIdx === k)) { main = k; break; }\n          f.mainOut = main; f.size = f.unpackSizes[main];\n        }\n      } else if (id === 8) {  // SubStreamsInfo\n        si.subCounts = si.folders.map(() => 1);\n        let t = r.byte();\n        if (t === 13) { si.subCounts = si.folders.map(() => r.num()); t = r.byte(); }\n        si.subSizes = si.folders.map(() => []);\n        if (t === 9) {\n          si.folders.forEach((f, i) => { let sum = 0; for (let k = 0; k < si.subCounts[i] - 1; k++) { const s = r.num(); si.subSizes[i].push(s); sum += s; } if (si.subCounts[i]) si.subSizes[i].push(f.size - sum); });\n          t = r.byte();\n        } else si.folders.forEach((f, i) => { if (si.subCounts[i] === 1) si.subSizes[i].push(f.size); });\n        while (t !== 0) {\n          if (t === 10) { let n = 0; si.folders.forEach((f, i) => { n += (si.subCounts[i] === 1 && f.crcDefined) ? 0 : si.subCounts[i]; }); r.skipDigests(n); }\n          else throw new Error(\"7z: bad SubStreamsInfo\");\n          t = r.byte();\n        }\n      } else throw new Error(\"7z: unexpected property \" + id);\n    }\n    if (!si.subCounts) { si.subCounts = si.folders.map(() => 1); si.subSizes = si.folders.map(f => [f.size]); }\n    // pack stream offsets\n    let off = 32 + si.packPos, pi = 0;\n    for (const f of si.folders) { f.packs = []; for (let k = 0; k < f.packedIn.length; k++) { f.packs.push({ off, size: si.packSizes[pi] }); off += si.packSizes[pi++]; } }\n    return si;\n  }\n\n  const METHOD = { \"00\": \"copy\", \"21\": \"lzma2\", \"030101\": \"lzma\" };\n  function folderSupported(f) { return f.coders.length === 1 && f.coders[0].nIn === 1 && f.coders[0].nOut === 1 && METHOD[f.coders[0].method]; }\n  function folderMethods(f) { return f.coders.map(c => METHOD[c.method] || (\"0x\" + c.method)).join(\"+\"); }\n  function decodeFolder(f) {\n    const out = new Uint8Array(f.size), c = f.coders[0], kind = METHOD[c.method];\n    const packed = readAt(f.packs[0].off, f.packs[0].size);\n    if (kind === \"copy\") out.set(packed.subarray(0, f.size));\n    else if (kind === \"lzma\") decodeLzma(packed, c.props, out, 0, f.size);\n    else decodeLzma2(packed, out, 0, f.size);\n    return out;\n  }\n\n  // ---------- open ----------\n  const sh = readAt(0, 32);\n  for (let i = 0; i < 6; i++) if (sh[i] !== SIG[i]) throw new Error(\"not a 7z file\");\n  const hr = new Reader(sh); hr.p = 12;\n  const lo = hr.u32(), hi = hr.u32(), nextOff = hi * 4294967296 + lo;\n  const slo = hr.u32(), shi = hr.u32(), nextSize = shi * 4294967296 + slo;\n  if (!nextSize) return { files: [], folders: [], warnings: [] };\n  let hdr = readAt(32 + nextOff, nextSize);\n  let r = new Reader(hdr), id = r.byte();\n  while (id === 0x17) {  // encoded (compressed) header\n    const si = readStreamsInfo(r);\n    if (!si.folders.length || !folderSupported(si.folders[0])) throw new Error(\"7z: header uses unsupported coder \" + (si.folders[0] ? folderMethods(si.folders[0]) : \"?\"));\n    hdr = decodeFolder(si.folders[0]); r = new Reader(hdr); id = r.byte();\n  }\n  if (id !== 1) throw new Error(\"7z: bad header\");\n  let si = { folders: [], subCounts: [], subSizes: [] }, names = [], emptyStream = null, emptyFile = null, numFiles = 0;\n  for (;;) {\n    const t = r.byte();\n    if (t === 0) break;\n    if (t === 2) { for (;;) { const pt = r.byte(); if (pt === 0) break; r.p += r.num(); } }\n    else if (t === 3) readStreamsInfo(r);\n    else if (t === 4) si = readStreamsInfo(r);\n    else if (t === 5) {\n      numFiles = r.num();\n      for (;;) {\n        const pt = r.byte(); if (pt === 0) break;\n        const size = r.num(), end = r.p + size;\n        if (pt === 14) emptyStream = r.bits(numFiles);\n        else if (pt === 15) emptyFile = r.bits(emptyStream ? emptyStream.filter(Boolean).length : 0);\n        else if (pt === 17) {\n          if (r.byte() !== 0) throw new Error(\"7z: external names not supported\");\n          let s = \"\";\n          while (r.p < end && names.length < numFiles) {\n            const ch = r.b[r.p] | (r.b[r.p + 1] << 8); r.p += 2;\n            if (ch === 0) { names.push(s); s = \"\"; } else s += String.fromCharCode(ch);\n          }\n        }\n        r.p = end;\n      }\n    } else throw new Error(\"7z: unexpected header property \" + t);\n  }\n  // map files -> (folder, offset, size)\n  const files = []; let fi = 0, sub = 0, folderOff = 0, emptyIdx = 0;\n  const nextStream = () => {\n    while (fi < si.folders.length && sub >= si.subCounts[fi]) { fi++; sub = 0; folderOff = 0; }\n    const size = si.subSizes[fi][sub], o = folderOff; folderOff += size; sub++;\n    return { folder: fi, offset: o, size };\n  };\n  for (let i = 0; i < numFiles; i++) {\n    const name = (names[i] || (\"file\" + i)).replace(/\\\\/g, \"/\");\n    if (emptyStream && emptyStream[i]) {\n      const isFile = emptyFile ? emptyFile[emptyIdx] : false; emptyIdx++;\n      if (isFile) files.push({ name, folder: -1, offset: 0, size: 0 });\n      continue;  // directory\n    }\n    const s = nextStream(); files.push({ name, folder: s.folder, offset: s.offset, size: s.size });\n  }\n  const warnings = [];\n  si.folders.forEach((f, i) => { f.ok = !!folderSupported(f); if (!f.ok) warnings.push(`skipped ${files.filter(x => x.folder === i).length} file(s) packed with ${folderMethods(f)} (not supported)`); });\n  return { files, folders: si.folders, warnings, decodeFolder: i => decodeFolder(si.folders[i]) };\n}\n";
+  function read7z(f) {
+    return new Promise((resolve, reject) => {
+      const src = SEVENZIP_LIB + `
+self.onmessage = (e) => {
+  const file = e.data, frs = new FileReaderSync();
+  const readAt = (o, l) => new Uint8Array(frs.readAsArrayBuffer(file.slice(o, o + l)));
+  try {
+    const arc = SevenZipOpen(readAt, file.size);
+    self.postMessage({ type: "list", files: arc.files, warnings: arc.warnings, blocks: arc.folders.map(f => ({ ok: f.ok, size: f.size })) });
+    arc.folders.forEach((f, i) => {
+      if (!f.ok) return;
+      self.postMessage({ type: "progress", index: i, size: f.size });
+      const out = arc.decodeFolder(i);
+      self.postMessage({ type: "block", index: i, buffer: out.buffer }, [out.buffer]);
+    });
+    self.postMessage({ type: "done" });
+  } catch (err) { self.postMessage({ type: "error", message: err.message }); }
+};`;
+      const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+      const w = new Worker(url); URL.revokeObjectURL(url);
+      let files = [], blocks = [], total = 0; const buffers = new Map(); const t0 = performance.now();
+      w.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === "list") {
+          files = m.files; blocks = m.blocks; total = blocks.filter(b => b.ok).length;
+          for (const wmsg of m.warnings) log(`${f.name}: ${wmsg}`);
+          log(`${f.name}: 7z with ${files.length} files in ${blocks.length} block(s), unpacking…`);
+        } else if (m.type === "progress") {
+          log(`  7z block ${m.index + 1}/${blocks.length} (${(m.size / 1048576).toFixed(0)} MB)…`);
+        } else if (m.type === "block") {
+          buffers.set(m.index, new Uint8Array(m.buffer));
+        } else if (m.type === "done") {
+          w.terminate();
+          log(`${f.name}: unpacked in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+          const items = [];
+          for (const fl of files) {
+            if (fl.folder >= 0 && !buffers.has(fl.folder)) continue;
+            const data = fl.folder < 0 ? new Uint8Array(0) : buffers.get(fl.folder).subarray(fl.offset, fl.offset + fl.size);
+            items.push({ path: fl.name, size: data.length, bytes: async () => data, bytesSync: () => data });
+          }
+          resolve(items);
+        } else if (m.type === "error") { w.terminate(); reject(new Error("7z: " + m.message)); }
+      };
+      w.onerror = (e) => { w.terminate(); reject(new Error("7z worker: " + (e.message || "failed"))); };
+      w.postMessage(f);
+    });
+  }
+  const TAR_SKIP = /\.(wmv|avi|bik|pam|pmf)$/i;
+
+  const TAR_WORKER_SRC = `
+self.onmessage = async (ev) => {
+  const { file, key, skip } = ev.data;
+  const SKIP = new RegExp(skip, "i");
+  try {
+    const dir = await navigator.storage.getDirectory();
+    const fh = await dir.getFileHandle(key + ".data", { create: true });
+    const ah = await fh.createSyncAccessHandle();
+    ah.truncate(0);
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    let stream = file.stream();
+    if (head[0] === 0x1f && head[1] === 0x8b) stream = stream.pipeThrough(new DecompressionStream("gzip"));
+    const rd = stream.getReader(), dec = new TextDecoder();
+    let pend = [], pendLen = 0, done = false, total = 0, nextLog = 128 << 20, pos = 0, skipped = 0;
+    const index = [];
+    const BATCH = 16 << 20; let batch = new Uint8Array(BATCH), bLen = 0;
+    const flush = () => { if (bLen) { ah.write(batch.subarray(0, bLen), { at: pos - bLen }); bLen = 0; } };
+    const put = (p) => {  // append to output; pos counts bytes logically written
+      let o = 0;
+      while (o < p.length) { const n = Math.min(p.length - o, BATCH - bLen); batch.set(p.subarray(o, o + n), bLen); bLen += n; o += n; pos += n; if (bLen === BATCH) flush(); }
+    };
+    const fill = async (n) => {
+      while (pendLen < n && !done) { const r = await rd.read(); if (r.done) { done = true; break; } pend.push(r.value); pendLen += r.value.length; total += r.value.length; }
+      if (total >= nextLog) { postMessage({ type: "progress", mb: total / 1048576, files: index.length }); nextLog += 128 << 20; }
+    };
+    const take = (n, keep) => {
+      const parts = []; let left = n;
+      while (left > 0 && pend.length) {
+        const c = pend[0];
+        if (c.length <= left) { if (keep) parts.push(c); pend.shift(); pendLen -= c.length; left -= c.length; }
+        else { if (keep) parts.push(c.subarray(0, left)); pend[0] = c.subarray(left); pendLen -= left; left = 0; }
+      }
+      return parts;
+    };
+    const joinTake = (n) => { const out = new Uint8Array(n); let o = 0; for (const p of take(n, true)) { out.set(p, o); o += p.length; } return out; };
+    const str = (b, o, l) => { let e = o; while (e < o + l && b[e]) e++; return dec.decode(b.subarray(o, e)); };
+    const num = (b, o, l) => { if (b[o] & 0x80) { let v = 0; for (let i = o + 1; i < o + l; i++) v = v * 256 + b[i]; return v; } const t = str(b, o, l).trim(); return t ? parseInt(t, 8) : 0; };
+    let longName = null, paxPath = null;
+    for (;;) {
+      await fill(512);
+      if (pendLen < 512) break;
+      const h = joinTake(512);
+      if (h.every(x => x === 0)) break;
+      const size = num(h, 124, 12), type = String.fromCharCode(h[156] || 48);
+      let name = str(h, 0, 100);
+      if (dec.decode(h.subarray(257, 262)) === "ustar") { const pre = str(h, 345, 155); if (pre) name = pre + "/" + name; }
+      const padded = Math.ceil(size / 512) * 512;
+      if (type === "L" || type === "x" || type === "g") {
+        await fill(padded); const d = joinTake(padded).subarray(0, size);
+        if (type === "L") longName = str(d, 0, d.length);
+        else if (type === "x") { const m = /\\d+ path=([^\\n]*)\\n/.exec(dec.decode(d)); if (m) paxPath = m[1]; }
+        continue;
+      }
+      if (paxPath) name = paxPath; else if (longName) name = longName;
+      paxPath = longName = null;
+      name = name.replace(/\\\\/g, "/").replace(/^\\.\\//, "");
+      const isFile = type === "0" || type === "7" || h[156] === 0;
+      const keep = isFile && size > 0 && !SKIP.test(name);
+      const start = pos; let left = padded, want = keep ? size : 0;
+      while (left > 0) {
+        await fill(Math.min(left, 4 << 20));
+        if (!pendLen) throw new Error("archive ended early (truncated download?)");
+        const n = Math.min(left, pendLen);
+        for (const p of take(n, keep)) { if (want <= 0) break; const k = Math.min(p.length, want); put(k === p.length ? p : p.subarray(0, k)); want -= k; }
+        left -= n;
+      }
+      if (keep) index.push([name, start, size]); else if (isFile && size > 0) skipped++;
+    }
+    flush(); ah.flush(); ah.close();
+    const ih = await dir.getFileHandle(key + ".idx.json", { create: true });
+    const ia = await ih.createSyncAccessHandle(); ia.truncate(0);
+    ia.write(new TextEncoder().encode(JSON.stringify({ complete: true, bytes: pos, files: index }))); ia.flush(); ia.close();
+    postMessage({ type: "done", mb: total / 1048576, skipped, count: index.length });
+  } catch (e) { postMessage({ type: "error", message: (e && (e.name + ": " + e.message)) || String(e) }); }
+};`;
+  function unpackTarInWorker(f, key) {
+    return new Promise((resolve, reject) => {
+      const w = new Worker(URL.createObjectURL(new Blob([TAR_WORKER_SRC], { type: "text/javascript" })));
+      w.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.type === "progress") log(`${f.name}: unpacked ${m.mb.toFixed(0)} MB, ${m.files} files…`);
+        else if (m.type === "done") { w.terminate(); resolve(m); }
+        else if (m.type === "error") { w.terminate(); reject(new Error(m.message)); }
+      };
+      w.onerror = (e) => { w.terminate(); reject(new Error("unpack worker: " + (e.message || "failed"))); };
+      w.postMessage({ file: f, key, skip: TAR_SKIP.source });
+    });
+  }
+  async function readTar(f) {
+    const head = new Uint8Array(await f.slice(0, 2).arrayBuffer());
+    const gz = head[0] === 0x1f && head[1] === 0x8b;
+    let stream = f.stream();
+    if (gz) {
+      if (typeof DecompressionStream === "undefined") throw new Error("this browser can't unpack .gz — update it, or use .zip");
+      stream = stream.pipeThrough(new DecompressionStream("gzip"));
+    }
+    const key = (f.name + "_" + f.size + "_" + (f.lastModified || 0) + "_v2").replace(/[^A-Za-z0-9._-]/g, "_");
+    let dir = null;
+    try { dir = await navigator.storage.getDirectory(); } catch (_) { dir = null; }
+    if (dir) {
+      try {
+        const idxH = await dir.getFileHandle(key + ".idx.json");
+        const dataH = await dir.getFileHandle(key + ".data");
+        const index = JSON.parse(await (await idxH.getFile()).text());
+        const data = await dataH.getFile();
+        if (index && index.complete && data.size === index.bytes) {
+          log(`${f.name}: using the copy already unpacked on this device (${index.files.length} files)`);
+          return index.files.map(([path, off, size]) => ({ path, size, bytes: async () => new Uint8Array(await data.slice(off, off + size).arrayBuffer()), bytesSync: () => readFileSync(data, off, size) }));
+        }
+      } catch (_) {  }
+      try {
+        for await (const [n] of dir.entries()) if (n.endsWith(".data") || n.endsWith(".idx.json")) await dir.removeEntry(n).catch(() => {});
+      } catch (_) {}
+      try { if (navigator.storage.persist) await navigator.storage.persist(); } catch (_) {}
+    }
+    if (dir) {
+      try {
+        log(`${f.name}: unpacking to this device's storage in the background (once — later picks of the same file are instant)`);
+        const t0 = performance.now();
+        const r = await unpackTarInWorker(f, key);
+        const idx = JSON.parse(await (await (await dir.getFileHandle(key + ".idx.json")).getFile()).text());
+        const data = await (await dir.getFileHandle(key + ".data")).getFile();
+        log(`${f.name}: ${r.count} files (${r.mb.toFixed(0)} MB unpacked in ${((performance.now() - t0) / 1000).toFixed(0)} s${r.skipped ? `, ${r.skipped} unused files skipped` : ""})`);
+        return idx.files.map(([path, off, size]) => ({ path, size, bytes: async () => new Uint8Array(await data.slice(off, off + size).arrayBuffer()), bytesSync: () => readFileSync(data, off, size) }));
+      } catch (e) {
+        if (/quota/i.test(e.message)) throw new Error("not enough free storage on this device for the unpacked dump — free some space, or zip only the rom / USRDIR folder");
+        log(`${f.name}: background unpack failed (${e.message}) — trying the slower way`);
+      }
+    }
+    let sink = null, sinkPos = 0;
+    if (dir) {
+      try { const h = await dir.getFileHandle(key + ".data", { create: true }); sink = { h, w: await h.createWritable() }; log(`${f.name}: unpacking to this device's storage (once — later picks of the same file are instant)`); }
+      catch (e) { sink = null; log(`${f.name}: device storage unavailable (${e.message}) — unpacking into memory, big dumps may fail`); }
+    }
+    const index = [];
+    const rd = stream.getReader();
+    const items = [], dec = new TextDecoder();
+    let pend = [], pendLen = 0, done = false, total = 0, nextLog = 256 << 20, skipped = 0;
+    const fill = async (n) => {
+      while (pendLen < n && !done) { const r = await rd.read(); if (r.done) { done = true; break; } pend.push(r.value); pendLen += r.value.length; total += r.value.length; }
+      if (total >= nextLog) { log(`${f.name}: unpacked ${(total / 1048576).toFixed(0)} MB, ${items.length + index.length} files…`); nextLog += 256 << 20; }
+    };
+    const take = (n, keep) => {
+      const parts = []; let left = n;
+      while (left > 0 && pend.length) {
+        const c = pend[0];
+        if (c.length <= left) { if (keep) parts.push(c); pend.shift(); pendLen -= c.length; left -= c.length; }
+        else { if (keep) parts.push(c.subarray(0, left)); pend[0] = c.subarray(left); pendLen -= left; left = 0; }
+      }
+      return parts;
+    };
+    const joinTake = (n) => { const out = new Uint8Array(n); let o = 0; for (const p of take(n, true)) { out.set(p, o); o += p.length; } return out; };
+    const str = (b, o, l) => { let e = o; while (e < o + l && b[e]) e++; return dec.decode(b.subarray(o, e)); };
+    const num = (b, o, l) => {
+      if (b[o] & 0x80) { let v = 0; for (let i = o + 1; i < o + l; i++) v = v * 256 + b[i]; return v; }
+      const t = str(b, o, l).trim(); return t ? parseInt(t, 8) : 0;
+    };
+    let longName = null, paxPath = null;
+    for (;;) {
+      await fill(512);
+      if (pendLen < 512) break;
+      const h = joinTake(512);
+      if (h.every(x => x === 0)) break;
+      const size = num(h, 124, 12), type = String.fromCharCode(h[156] || 48);
+      let name = str(h, 0, 100);
+      if (dec.decode(h.subarray(257, 262)) === "ustar") { const pre = str(h, 345, 155); if (pre) name = pre + "/" + name; }
+      const padded = Math.ceil(size / 512) * 512;
+      if (type === "L" || type === "x" || type === "g") {
+        await fill(padded); const d = joinTake(padded).subarray(0, size);
+        if (type === "L") longName = str(d, 0, d.length);
+        else if (type === "x") { const m = /\d+ path=([^\n]*)\n/.exec(dec.decode(d)); if (m) paxPath = m[1]; }
+        continue;
+      }
+      if (paxPath) name = paxPath; else if (longName) name = longName;
+      paxPath = longName = null;
+      name = name.replace(/\\/g, "/").replace(/^\.\//, "");
+      const isFile = type === "0" || type === "7" || h[156] === 0;
+      const keep = isFile && size > 0 && !TAR_SKIP.test(name);
+      const parts = []; let left = padded;
+      while (left > 0) {
+        await fill(Math.min(left, 4 << 20));
+        if (!pendLen) throw new Error(`${f.name} ended early (truncated download?)`);
+        const n = Math.min(left, pendLen);
+        const got = take(n, keep);
+        if (keep) for (const p of got) parts.push(p);
+        left -= n;
+      }
+      if (keep) {
+        if (sink) {
+          let wrote = 0;
+          try {
+            await sink.w.write(new Blob(parts).slice(0, size)); wrote = size;
+          } catch (e) {
+            try { await sink.w.abort(); } catch (_) {}
+            throw new Error(/quota/i.test(e.name + e.message) ? "not enough free storage on this device for the unpacked dump — free some space, or zip only the rom / USRDIR folder" : "writing to device storage failed: " + e.message);
+          }
+          index.push([name, sinkPos, size]); sinkPos += size;
+        } else {
+          const blob = new Blob(parts).slice(0, size);
+          items.push({ path: name, size, bytes: async () => new Uint8Array(await blob.arrayBuffer()), bytesSync: () => readFileSync(blob, 0, size) });
+        }
+      } else if (isFile && size > 0) skipped++;
+    }
+    if (sink) {
+      await sink.w.close();
+      const data = await sink.h.getFile();
+      try {
+        const ih = await dir.getFileHandle(key + ".idx.json", { create: true }); const iw = await ih.createWritable();
+        await iw.write(JSON.stringify({ complete: true, bytes: sinkPos, files: index })); await iw.close();
+      } catch (_) {}
+      for (const [path, off, size] of index) items.push({ path, size, bytes: async () => new Uint8Array(await data.slice(off, off + size).arrayBuffer()), bytesSync: () => readFileSync(data, off, size) });
+    }
+    log(`${f.name}: ${items.length} files (${(total / 1048576).toFixed(0)} MB unpacked${skipped ? `, ${skipped} unused files skipped` : ""})`);
+    return items;
+  }
+  async function readZip(f) {
+    if (/\.7z$/i.test(f.name)) return read7z(f);
+    if (/\.(tar|tgz|tar\.gz|gz)$/i.test(f.name)) return readTar(f);
+      const read = async (o, l) => new Uint8Array(await f.slice(o, o + l).arrayBuffer());
+      const readSync = (o, l) => readFileSync(f, o, l);
+      const entries = await openZip(f.size, read, readSync);
+      return entries.map(en => ({ path: en.name, size: en.size, bytes: en.bytes, bytesSync: en.bytesSync }));
+  }
+  $("zipPick").addEventListener("change", async e => {
+    const files = [...e.target.files]; if (!files.length) return;
+    try {
+      const picked = [];
+      for (const f of files) { log(`zip: ${f.name}`); picked.push({ f, items: await readZip(f) }); }
+      const rank = it => it.items.some(x => /(^|[\/])(mdata_|mod_)pv_db\.txt$/i.test(x.path)) ? 1 : 0;
+      picked.sort((a, b) => rank(a) - rank(b));
+      for (const p of picked) await useItems(p.items, p.f.name);
+    } catch (err) { log("ERROR " + err.message); }
+    e.target.value = "";
+  });
+  let fModelCount = 0;
+  $("fmodelPick").addEventListener("change", async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      log(`F model: scanning ${f.name}…`);
+      const items = /\.7z$/i.test(f.name) ? await read7z(f) : /\.(tar|tgz|tar\.gz|gz)$/i.test(f.name) ? await readTar(f)
+        : (await openZip(f.size, async (o, l) => new Uint8Array(await f.slice(o, o + l).arrayBuffer()), (o, l) => readFileSync(f, o, l)))
+            .map(en => ({ path: en.name, size: en.size, bytes: en.bytes, bytesSync: en.bytesSync }));
+      const { root, map } = indexRom(items);
+      if (root === null) { log("F model: no rom folder in that zip"); return; }
+      const want = k => /^objset\/mikitm(_ps3)?\.farc$/.test(k) || k === "chritm_tbl.farc" || k === "bone_data.bin" || k === "mothead/rob_mot_tbl.bin" || /^rob\/mot_(db|MIK|CMN)\.farc$/i.test(k) || /^skin_param\/(mik\/)?ext_skp_mikitm/.test(k);
+      if (!rom) rom = new Map();
+      for (const k of [...rom.keys()]) if (k.startsWith("fmodel/")) rom.delete(k);
+      fModelCount = 0;
+      for (const [k, v] of map) if (want(k)) { const real = v.path.replace(/\\/g, "/"); rom.set("fmodel/" + k, { path: "fmodel/" + real.slice(real.length - k.length), size: v.size, bytes: v.bytes, bytesSync: v.bytesSync }); fModelCount++; }
+      const ok = rom.has("fmodel/objset/mikitm.farc") && rom.has("fmodel/chritm_tbl.farc");
+      log(ok ? `F model: ${fModelCount} files (Miku models, costume table, physics, face animations) — every Miku will use F's default model` : "F model: this zip has no objset/mikitm.farc + chritm_tbl.farc (needs a Project DIVA F dump)");
+      loaded = false; if (M) M.__romWritten = false;
+    } catch (err) { log("ERROR " + err.message); }
+    e.target.value = "";
+  });
+
+  $("clearBtn").onclick = () => { layers = 0; modLayers = 0; fModelCount = 0; rom = new Map(); loaded = false; if (M) { M.__romWritten = false; M.__wipeRom = true; } $("pvSel").textContent = ""; $("chartSel").textContent = ""; $("loadBtn").disabled = true; $("clearBtn").disabled = true; log("cleared loaded files — pick again"); };
+
+  function findSong(pv) {
+    const want = [`sound/song/pv_${pv}.ogg`, `sound/song/pv_${pv}.mp3`, `sound/song/pv_${pv}.wav`];
+    for (const w of want) if (rom.has(w)) return w;
+    for (const k of rom.keys()) if (k.startsWith("sound/song/") && k.includes(pv)) return k;
+    return null;
+  }
+
+  $("loadBtn").onclick = async () => {
+    $("loadBtn").disabled = true; $("loadBtn").textContent = "Loading…"; $("panel").classList.remove("min");
+    try {
+      await boot();
+      if (!M.__romWritten) { await writeRom(M.FS); M.__romWritten = true; }
+      M.ccall("dt_set_rom_root", null, ["string"], ["/rom"]);
+      M._dt_set_quality(+$("qualSel").value, curRH(), +$("texSel").value);
+      const pv = parseInt($("pvSel").value, 10);
+      const chartRel = $("chartSel").value;
+      const chartItem = rom.get(chartRel);
+      const chartPath = chartItem ? "/rom/" + chartItem.path.replace(/\\/g, "/").slice(-chartRel.length) : "";
+      if (!M._dt_has_3d(pv)) log(`warning: engine reports no 3D PV data for pv_${pv} (auth_3d/CAMPV${pv}.farc)`);
+      log(`loading pv_${pv} with ${chartRel}… the page will freeze for a while, don't touch it`);
+      await new Promise(r => setTimeout(r, 50));
+      const t0 = performance.now();
+      if (!rom.has("bone_data.bin")) log(rom.has("fmodel/bone_data.bin") ? "note: no base game loaded — using the F pack's skeletons; face animations need a base zip (e.g. Dream Fever)" : "WARNING: no bone_data.bin loaded — characters will T-pose. Pick a base zip (e.g. Dream Fever) together with this PV");
+      const fMiku = $("fMikuChk").checked && rom.has("fmodel/objset/mikitm.farc");
+      M._dt_set_f_miku(fMiku ? 1 : 0);
+      if (M._dt_set_module) for (let i = 0; i < 2; i++) {
+        const v = $("cos" + i).value; const [ch, id] = v ? v.split(":") : ["", "-1"];
+        M.ccall("dt_set_module", null, ["number", "string", "number"], [i, ch, +id]);
+        if (v) log(`P${i + 1} costume: ${$("cos" + i).selectedOptions[0].textContent}`);
+      }
+      if (fMiku) log("using F Miku model for every Miku");
+      checkLines = []; checkPv = `pv_${pv}`;
+      const ok = M.ccall("dt_load", "number", ["number", "string"], [pv, chartPath]);
+      $("reportBtn").disabled = false;
+      log(checkLines.length ? `check: ${checkLines.length} thing(s) this PV wanted but couldn't find — tap Copy report and send it` : "check: nothing missing");
+      if (!ok) throw new Error("dt_load: " + M.UTF8ToString(M._dt_error()));
+      log(`PV loaded in ${((performance.now() - t0) / 1000).toFixed(1)} s (read ${lazyFiles} files, ${(lazyBytes / 1048576).toFixed(0)} MB from your files so far)`);
+      loaded = true;
+      try { await loadTitleLines(pv); } catch (e) { console.warn(e); }
+      if (M._dt_set_pv_branch) M._dt_set_pv_branch(+$("ctSel").value);
+      const song = findSong(String(pv).padStart(3, "0"));
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      if (audio && audio.dispose) audio.dispose();
+      if (song) {
+        audio = null;
+        if (song.endsWith(".ogg")) {
+          try { audio = await decodeSong("/rom/" + rom.get(song).path.replace(/\\/g, "/").slice(-song.length)); }
+          catch (e) { log("engine song decode failed (" + e.message + ") — falling back to the browser player, vocals may be missing"); }
+        }
+        if (!audio) {
+          const data = await rom.get(song).bytes();
+          audioUrl = URL.createObjectURL(new Blob([data], { type: song.endsWith(".ogg") ? "audio/ogg" : song.endsWith(".mp3") ? "audio/mpeg" : "audio/wav" }));
+          audio = new Audio(audioUrl); audio.preload = "auto";
+          audio.addEventListener("loadedmetadata", () => { $("seek").max = audio.duration; $("seek").disabled = false; });
+          audio.addEventListener("ended", () => { $("playBtn").textContent = "Play"; });
+        } else { $("seek").max = audio.duration; $("seek").disabled = false; }
+        log("song: " + song);
+        await loadPvSe(pv, chartRel);
+      } else { audio = null; log("no song file found — playing on a silent clock"); }
+      $("playBtn").disabled = false; $("restartBtn").disabled = false; $("saveFilesBtn").disabled = false;
+      $("playBtn").textContent = "▶ Play"; $("playBtn").style.background = "#2563eb";
+      log("READY — press ▶ Play");
+      startLoop();
+    } catch (err) { log("ERROR " + err.message); console.error(err); }
+    $("loadBtn").disabled = false; $("loadBtn").textContent = "Load PV";
+  };
+
+  let actx = null;
+  async function decodeSong(path) {
+    const t0 = performance.now();
+    const frames = M.ccall("dt_song_decode", "number", ["string", "number"], [path, 1.0]);
+    if (frames <= 0) throw new Error("code " + frames);
+    const rate = M._dt_song_rate(), chans = M._dt_song_channels();
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const buf = actx.createBuffer(2, frames, rate);
+    const pcm = new Float32Array(M.HEAPF32.buffer, M._dt_song_pcm(), frames * 2);
+    const L = buf.getChannelData(0), R = buf.getChannelData(1);
+    for (let i = 0, k = 0; i < frames; i++, k += 2) { L[i] = pcm[k]; R[i] = pcm[k + 1]; }
+    M._dt_song_free();
+    log(`song decoded: ${chans} ch @ ${rate} Hz, ${chans >= 4 ? "instrumental + vocals mixed" : "stereo"} (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+    let src = null, startCtx = 0, offset = 0, playing = false;
+    const stopSrc = () => { if (src) { src.onended = null; try { src.stop(); } catch (_) {} src.disconnect(); src = null; } };
+    const startAt = (o) => {
+      stopSrc(); src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination);
+      src.onended = () => { if (playing && api.currentTime >= buf.duration - 0.05) { playing = false; offset = buf.duration; $("playBtn").textContent = "Play"; } };
+      startCtx = actx.currentTime; offset = Math.max(0, Math.min(o, buf.duration)); src.start(0, offset);
+    };
+    const api = {
+      duration: buf.duration,
+      get paused() { return !playing; },
+      get currentTime() { return playing ? Math.min(buf.duration, offset + actx.currentTime - startCtx) : offset; },
+      set currentTime(v) { if (playing) startAt(v); else offset = Math.max(0, Math.min(v, buf.duration)); },
+      play() { if (actx.state !== "running") actx.resume(); if (offset >= buf.duration) offset = 0; startAt(offset); playing = true; return Promise.resolve(); },
+      pause() { if (playing) { offset = api.currentTime; stopSrc(); playing = false; } },
+      dispose() { stopSrc(); playing = false; },
+    };
+    return api;
+  }
+
+  const clock = { t: 0, playing: false, last: 0 };
+  function songTime() {
+    if (audio) return audio.currentTime;
+    const now = performance.now() / 1000; if (clock.playing) clock.t += now - clock.last; clock.last = now; return clock.t;
+  }
+  $("playBtn").onclick = () => {
+    if (audio) { if (audio.paused) { audio.play(); $("playBtn").textContent = "Pause"; } else { audio.pause(); $("playBtn").textContent = "Play"; } }
+    else { clock.playing = !clock.playing; clock.last = performance.now() / 1000; $("playBtn").textContent = clock.playing ? "Pause" : "Play"; }
+  };
+  $("restartBtn").onclick = () => { if (audio) audio.currentTime = 0; clock.t = 0; if (M) M._dt_reset_physics(); };
+  $("seek").oninput = () => { if (audio) { audio.currentTime = +$("seek").value; if (M) M._dt_reset_physics(); } };
+  $("minBtn").onclick = () => $("panel").classList.toggle("min");
+  try { const v = localStorage.getItem("dt_fpsCap"); if (v !== null) $("fpsCap").checked = v === "1"; } catch (_) {}
+  $("fMode").addEventListener("change", () => {
+    try { localStorage.setItem("dt_fMode", $("fMode").checked ? "1" : "0"); } catch (_) {}
+    if (M && M._dt_setenv) M.ccall("dt_setenv", null, ["string", "string"], ["PV_FMODE_OFF", $("fMode").checked ? "0" : "1"]);
+    log("F mode " + ($("fMode").checked ? "on" : "off") + " — press Load PV again to apply");
+  });
+  $("fpsCap").addEventListener("change", () => { try { localStorage.setItem("dt_fpsCap", $("fpsCap").checked ? "1" : "0"); } catch (_) {} });
+  $("reportBtn").onclick = async () => {
+    const txt = `${checkPv} report (${checkLines.length} issue${checkLines.length === 1 ? "" : "s"}):\n` + (checkLines.length ? checkLines.map(l => "- " + l).join("\n") : "- nothing missing");
+    try { await navigator.clipboard.writeText(txt); log("report copied — paste it in the chat"); }
+    catch (_) { log(txt); log("(couldn't copy automatically — select the report above and copy it)"); }
+  };
+
+  let titleLines = [];
+  const tcan = $("titleCanvas"), tctx = tcan.getContext("2d");
+
+  const F_OPS = [0,1,4,2,2,2,11,4,2,6,2,1,6,2,1,1,3,2,3,5,5,4,4,5,2,0,2,4,2,2,1,21,0,3,2,5,1,1,7,1,1,2,1,2,1,2,3,3,1,2,2,3,6,6,1,1,2,3,1,2,2,4,4,1,2,1,2,1,1,3,3,3,2,1,9,3,2,4,2,3,2,24,1,2,1,3,1,3,4,1,2,6,3,6,3,3,4,1,1,3,3,4,1,3,3,8,2];
+  let pvSe = [], seBufs = [], seVol = [], seLastT = -1;
+  function decodeVag(bytes) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (dv.getUint32(0) !== 0x56414770) return null;
+    const rate = dv.getUint32(16) || 44100, ch = Math.max(1, Math.min(2, dv.getUint16(0x1e) || 1));
+    const F = [[0, 0], [60 / 64, 0], [115 / 64, -52 / 64], [98 / 64, -55 / 64], [122 / 64, -60 / 64]];
+    const frames = Math.floor((bytes.length - 0x30) / 16);
+    const per = Math.floor(frames / ch), out = [], st = [];
+    for (let c = 0; c < ch; c++) { out.push(new Float32Array(per * 28)); st.push([0, 0]); }
+    for (let f = 0; f < per * ch; f++) {
+      const c = f % ch, o = 0x30 + f * 16, sh = bytes[o] & 15, fl = Math.min(4, (bytes[o] >> 4) & 7), s = st[c];
+      if (bytes[o + 1] === 7) continue;
+      const base = Math.floor(f / ch) * 28;
+      for (let i = 0; i < 14; i++) for (let n = 0; n < 2; n++) {
+        let v = n ? bytes[o + 2 + i] >> 4 : bytes[o + 2 + i] & 15; if (v >= 8) v -= 16;
+        const x = ((v << 12) >> sh) + s[0] * F[fl][0] + s[1] * F[fl][1];
+        s[1] = s[0]; s[0] = x; out[c][base + i * 2 + n] = Math.max(-1, Math.min(1, x / 32768));
+      }
+    }
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const buf = actx.createBuffer(ch, per * 28, rate);
+    for (let c = 0; c < ch; c++) buf.getChannelData(c).set(out[c]);
+    return buf;
+  }
+  function farcEntries(bytes) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), out = new Map();
+    if (dv.getUint32(0) !== 0x46417263) return out;
+    const end = 8 + dv.getUint32(4); let p = 12;
+    while (p < end) {
+      let e = p; while (e < bytes.length && bytes[e]) e++;
+      const name = new TextDecoder().decode(bytes.subarray(p, e)); const off = dv.getUint32(e + 1), size = dv.getUint32(e + 5); p = e + 9;
+      out.set(name.toLowerCase(), bytes.subarray(off, off + size));
+    }
+    return out;
+  }
+  async function loadPvSe(pv, chartRel) {
+    pvSe = []; seBufs = []; seVol = []; seLastT = -1;
+    try {
+      const id = "pv_" + String(pv).padStart(3, "0") + ".", kv = {};
+      for (const k of ["pv_db.txt", "mdata_pv_db.txt", "mod_pv_db.txt"]) {
+        const it = rom.get(k); if (!it) continue;
+        for (const line of new TextDecoder().decode(await it.bytes()).split(/\r?\n/)) if (line.startsWith(id)) { const q = line.indexOf("="); if (q > 0) kv[line.slice(id.length, q)] = line.slice(q + 1).trim(); }
+      }
+      const file = (kv.effect_se_file_name || "").replace(/^rom\//, "").toLowerCase();
+      const n = +kv["effect_se_name_list.length"] || 0;
+      if (!file || !n || !rom.get(file) || !chartRel) return;
+      const arc = farcEntries(new Uint8Array(await rom.get(file).bytes()));
+      const props = arc.has("property.txt") ? new TextDecoder().decode(arc.get("property.txt")) : "";
+      for (let i = 0; i < n; i++) {
+        const nm = (kv["effect_se_name_list." + i] || "").toLowerCase();
+        const raw = arc.get(nm + ".vag");
+        seBufs.push(raw ? decodeVag(raw) : null);
+        const m = props.match(new RegExp("(\\d+)\\.name=" + nm + "\\s*\\n[\\s\\S]*?\\1\\.volume=([\\d.]+)", "i"));
+        seVol.push(m ? +m[2] : 1);
+      }
+      const b = new Uint8Array(await rom.get(chartRel).bytes()), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      let p = 4, t = 0, branch = 0;
+      while (p + 4 <= b.length) {
+        const op = dv.getInt32(p, true); p += 4;
+        if (op < 0 || op >= F_OPS.length) break;
+        const a0 = F_OPS[op] ? dv.getInt32(p, true) : 0; p += 4 * F_OPS[op];
+        if (op === 1) t = a0 / 100000; else if (op === 65) branch = a0; else if (op === 73) pvSe.push({ t, idx: a0, branch });
+      }
+      if (pvSe.length) log(`chance time sounds: ${pvSe.length} cue(s), ${seBufs.filter(Boolean).length} sound(s)`);
+    } catch (e) { console.warn("pv se", e); pvSe = []; }
+  }
+  function playPvSe(t) {
+    if (!pvSe.length || !actx || !audio || audio.paused) { seLastT = t; return; }
+    if (seLastT < 0 || t < seLastT || t - seLastT > 0.5) { seLastT = t; return; }
+    const want = +$("ctSel").value;
+    for (const e of pvSe) if (e.t > seLastT && e.t <= t && (!e.branch || e.branch === want)) {
+      const buf = seBufs[e.idx]; if (!buf) continue;
+      const src = actx.createBufferSource(), g = actx.createGain(); g.gain.value = seVol[e.idx] ?? 1;
+      src.buffer = buf; src.connect(g); g.connect(actx.destination); src.start();
+    }
+    seLastT = t;
+  }
+  $("ctSel").addEventListener("change", () => { if (M && M._dt_set_pv_branch) M._dt_set_pv_branch(+$("ctSel").value); log("Chance Time: " + $("ctSel").selectedOptions[0].textContent); });
+  async function loadTitleLines(pv) {
+    titleLines = [];
+    const id = "pv_" + String(pv).padStart(3, "0") + ".", kv = {};
+    for (const k of ["pv_db.txt", "mdata_pv_db.txt", "mod_pv_db.txt"]) {
+      const it = rom.get(k); if (!it) continue;
+      const txt = new TextDecoder().decode(await it.bytes());
+      for (const line of txt.split(/\r?\n/)) if (line.startsWith(id)) { const eq = line.indexOf("="); if (eq > 0) kv[line.slice(id.length, eq)] = line.slice(eq + 1).trim(); }
+    }
+    const g = k => kv["songinfo_en." + k] || kv["songinfo." + k] || "";
+    const name = kv.song_name_en || kv.song_name || "";
+    if (!name) return;
+    titleLines.push(name);
+    const music = g("music"), lyrics = g("lyrics"), arr = g("arranger");
+    if (music && music === lyrics) titleLines.push("Music & Lyrics: " + music);
+    else { if (music) titleLines.push("Music: " + music); if (lyrics) titleLines.push("Lyrics: " + lyrics); }
+    if (arr && arr !== "----" && arr !== music) titleLines.push("Arrangement: " + arr);
+    titleLines = titleLines.slice(0, 4);
+    if (M._dt_set_title_lines) M._dt_set_title_lines(Math.max(2, titleLines.length));
+  }
+  function drawTitle(w, h) {
+    if (tcan.width !== w || tcan.height !== h) { tcan.width = w; tcan.height = h; }
+    tctx.clearRect(0, 0, w, h);
+    if (!M._dt_title_count || !titleLines.length) return;
+    const n = M._dt_title_count(); if (!n) return;
+    const s = new Float32Array(M.HEAPF32.buffer, M._dt_title_slots(), 20);
+    tctx.textAlign = "center"; tctx.textBaseline = "middle";
+    for (let i = 0; i < n; i++) {
+      const x = s[i * 5], y = s[i * 5 + 1], op = s[i * 5 + 3], str = titleLines[s[i * 5 + 4] | 0];
+      let gh = s[i * 5 + 2];
+      if (!str || op <= 0.01) continue;
+      tctx.font = `bold ${Math.round(gh)}px "Hiragino Sans","Noto Sans JP",sans-serif`;
+      const maxW = w * 0.62, tw = tctx.measureText(str).width;
+      if (tw > maxW) { gh *= maxW / tw; tctx.font = `bold ${Math.round(gh)}px "Hiragino Sans","Noto Sans JP",sans-serif`; }
+      tctx.globalAlpha = op;
+      tctx.lineWidth = Math.max(2, gh / 6); tctx.strokeStyle = "rgba(0,0,0,.65)"; tctx.strokeText(str, x, y);
+      tctx.fillStyle = "#fff"; tctx.fillText(str, x, y);
+    }
+    tctx.globalAlpha = 1;
+  }
+  const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const perf = { cpu: 0, n: 0, show: "" };
+  const autoSteps = [-1, 720, 600, 540, 450, 360];
+  let autoIdx = 0, autoSlow = 0;
+  function curRH() { const v = +$("rhSel").value; return v === -1 && $("autoRes").checked ? autoSteps[autoIdx] : v; }
+  function autoResCheck() {
+    if (+$("rhSel").value !== -1 || !$("autoRes").checked || !audio || audio.paused) { autoSlow = 0; return; }
+    if (M._dt_fps() < 48) { if (++autoSlow >= 3 && autoIdx < autoSteps.length - 1) { autoIdx++; autoSlow = 0; M._dt_set_quality(+$("qualSel").value, curRH(), +$("texSel").value); log(`auto resolution: rendering at ${autoSteps[autoIdx]}p`); } }
+    else autoSlow = 0;
+  }
+  function startLoop() {
+    cancelAnimationFrame(raf);
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      if (!M || !loaded) return;
+      if ($("fpsCap").checked) {
+        const now = performance.now();
+        if (now - lastFrameAt > 250) lastFrameAt = now - 1000 / 60;
+        if (now < lastFrameAt + 1000 / 60 - 4) return;
+        lastFrameAt += 1000 / 60;
+        if (now - lastFrameAt > 1000 / 60) lastFrameAt = now;
+      }
+      const [w, h] = sizeCanvas();
+      const t = songTime() + (+$("offset").value || 0) / 1000;
+      const cpu0 = performance.now();
+      M._dt_render(t, w, h);
+      playPvSe(songTime());
+      perf.cpu += performance.now() - cpu0; perf.n++;
+      if (perf.n >= 30) {
+        perf.show = ` · cpu ${(perf.cpu / perf.n).toFixed(1)} · hair ${(M._dt_perf_take(0) / perf.n).toFixed(1)} · bones ${(M._dt_perf_take(1) / perf.n).toFixed(1)}`;
+        perf.cpu = 0; perf.n = 0;
+        autoResCheck();
+        if (autoIdx > 0 && +$("rhSel").value === -1) perf.show += ` · ${autoSteps[autoIdx]}p auto`;
+      }
+      drawTitle(w, h);
+      if (audio && !$("seek").matches(":active")) $("seek").value = audio.currentTime;
+      $("timeLbl").textContent = `${fmt(songTime())} / ${fmt(audio ? audio.duration || 0 : 0)}`;
+      $("hud").textContent = `${M._dt_fps().toFixed(0)} fps · ${M._dt_frame_ms().toFixed(1)} ms · ${M._dt_draw_count()} draws` + perf.show + (glErrCount ? ` · ${glErrCount} GL errors` : "") + (traceOn ? " · TRACE ON (slow)" : "");
+    };
+    raf = requestAnimationFrame(tick);
+  }
+  window.__divaShell = { useItems, drawTitle, get rom() { return rom; }, get module() { return M; } };
+})();
+</script>
+<script src="divapv.js" onerror="document.getElementById('log').textContent += 'divapv.js not found next to this page — run the build first.\n'"></script>
+</body>
+</html>

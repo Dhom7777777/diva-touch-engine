@@ -1,0 +1,70 @@
+name: Build DIVA PV web player (F release)
+on:
+  workflow_dispatch:
+  push:
+    branches: [divapv-f]
+    paths: ["divapv-web/**", ".github/workflows/build-divapv-web.yml"]
+permissions:
+  contents: write  # publish the player as a release (Actions artifact storage on this account is full)
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      ENGINE_REPO: https://github.com/a11y-74/projectdiva_clone
+      ENGINE_COMMIT: d3facb08f8e5b42651368b6a23c28e373a33534a  # revision the web patches were written against
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch renderer source (GPLv3)
+        run: |
+          git init engine && cd engine
+          git remote add origin "$ENGINE_REPO"
+          git fetch --depth 1 origin "$ENGINE_COMMIT"
+          git checkout --quiet FETCH_HEAD
+          git log -1 --format='engine at %H %cd'
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.74
+          actions-cache-folder: emsdk-cache
+      - name: Build MPEG-2 decoder (FFmpeg mpeg2video only, LGPL)
+        shell: bash
+        run: |
+          set -e
+          git clone -q --depth 1 --branch n6.1.1 https://github.com/FFmpeg/FFmpeg ffmpeg
+          cd ffmpeg
+          emconfigure ./configure --target-os=none --arch=x86_32 --enable-cross-compile --disable-asm --disable-stripping \
+            --disable-programs --disable-doc --disable-debug --disable-runtime-cpudetect --disable-autodetect \
+            --disable-everything --enable-decoder=mpeg2video --enable-parser=mpegvideo \
+            --disable-avdevice --disable-avformat --disable-swresample --disable-swscale --disable-avfilter \
+            --disable-network --disable-pthreads --disable-w32threads --disable-os2threads \
+            --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --nm=emnm --objcc=emcc --dep-cc=emcc > ../ffconf.log 2>&1 || { tail -40 ../ffconf.log; tail -40 ffbuild/config.log; exit 1; }
+          emmake make -j4 > ../ffmake.log 2>&1 || { tail -60 ../ffmake.log; exit 1; }
+          cd ..
+          emcc -O3 divapv-web/web/m2vdec.c -Iffmpeg ffmpeg/libavcodec/libavcodec.a ffmpeg/libavutil/libavutil.a \
+            -sMODULARIZE=1 -sEXPORT_NAME=createM2v -sENVIRONMENT=worker -sALLOW_MEMORY_GROWTH=1 \
+            -sINITIAL_MEMORY=33554432 -sMAXIMUM_MEMORY=2147483648 \
+            -sEXPORTED_FUNCTIONS=_m2v_open,_m2v_seek,_m2v_lowres,_m2v_avail,_m2v_next,_m2v_rgba,_m2v_width,_m2v_height,_m2v_fps,_malloc,_free \
+            -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o m2vdec.js
+          ls -la m2vdec.js m2vdec.wasm
+      - name: Patch and build
+        shell: bash
+        run: |
+          set -o pipefail
+          cp -r divapv-web/web engine/web
+          emcc --version | head -1
+          bash engine/web/build.sh 2>&1 | tee build.log
+          cp m2vdec.js m2vdec.wasm engine/web/dist/
+      - name: Publish player as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd engine/web/dist
+          ls -la
+          zip -q divapv-web.zip index.html divapv.js divapv.wasm m2vdec.js m2vdec.wasm
+          tag="divapv-f-${{ github.run_number }}"
+          gh release create "$tag" index.html divapv.js divapv.wasm m2vdec.js m2vdec.wasm divapv-web.zip \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" --prerelease \
+            --title "DIVA PV web player #${{ github.run_number }}" \
+            --notes "WebAssembly build of the PortableDsc 3D PV renderer (engine ${ENGINE_COMMIT}). Serve over http, not file://."
+      - name: Show build log tail on failure
+        if: failure()
+        run: tail -80 build.log || true
