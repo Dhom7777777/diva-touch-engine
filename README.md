@@ -2,7 +2,7 @@
 
 3D PV engine for [Diva Touch](https://github.com/Dhom7777777/diva-touch).
 
-It's quwerix's [projectdiva_clone](https://github.com/a11y-74/projectdiva_clone) with Project DIVA F support added, so F models, faces, lighting, stage effects and the PS3 shaders. Also runs in a browser.
+It's quwerix's [projectdiva_clone](https://github.com/a11y-74/projectdiva_clone) with Project DIVA F support added, so F models, faces, lighting, stage effects and the PS3 shaders. 
 
 This repo is just my changes, you need his engine to build it.
 
