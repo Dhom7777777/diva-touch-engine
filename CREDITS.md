@@ -1,15 +1,15 @@
 # Credits
 
-Portable DIVA is a fan-made app built on the work of several open-source projects.
+Diva Touch is a fan-made app built on the work of several open-source projects.
 
-## Portable DIVA
+## Diva Touch
 
 - The Android app: chart, mod, UI and SFX importing, and reading Project DIVA F Files
 - Project DIVA F support in the 3D engine, including F's own PS3 shaders translated to GLSL ES for Android and web
 
 ## 3D PV engine
 
-`app/src/main/assets/pv3d/divapv.wasm` and `divapv.js` are a modified build of these projects:
+`divapv.wasm` and `divapv.js` are a modified build of these projects:
 
 - **quwerix**: [projectdiva_clone](https://github.com/a11y-74/projectdiva_clone), the 3D PV engine and its mobile shader conversion. GPL-3.0.
   The app's USM video converter (`UsmVideo.kt`) and mod database import (`ModZipImporter.kt`) also draw on it.
@@ -19,7 +19,7 @@ Portable DIVA is a fan-made app built on the work of several open-source project
 
 Changes from the original (December 2026): Project DIVA F support and a WebAssembly build.
 Based on projectdiva_clone commit `d3facb08f8e5b42651368b6a23c28e373a33534a`.
-The GPL-3.0 text is in `licenses/GPL-3.0.txt`.
+The GPL-3.0 text is in `LICENSE`.
 
 Engine source code: https://github.com/Dhom7777777/diva-touch-engine
 
