@@ -482,15 +482,6 @@
     const blob = makeZip(files);
     const filename = `pv_${$("pvSel").value}_files.zip`;
     const size = `${files.length} files (${(blob.size / 1048576).toFixed(0)} MB)`;
-    const dl = window.claude && window.claude.use ? await window.claude.use("downloads") : null;
-    if (dl) {
-      try { await dl.save({ filename, data: blob }); log(`saved ${size} as ${filename}`); }
-      catch (e) {
-        const c = e && e.code;
-        log(c === "declined" ? "save cancelled" : c === "host_unavailable" ? "this app can't save files here: open the player in a browser to save" : `couldn't save (${c || e})`);
-      }
-      return;
-    }
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
     a.download = filename; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
